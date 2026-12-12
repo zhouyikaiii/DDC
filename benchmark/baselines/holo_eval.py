@@ -1,6 +1,8 @@
 """HoloMotion (model_14000.onnx, 604 obs + KV-cache + MoE) evaluation: use its own warp obs kernel (zero re-implementation) + threaded KV.
-In hsmujoco env (warp+torch+onnxruntime+mujoco+wbt_rollout). Usage: sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>"""
+Requires Warp, PyTorch, ONNX Runtime, and MuJoCo. Legacy interface: sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>"""
 import os, sys, json, glob, re, time
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 import numpy as np, torch, onnx, onnxruntime as ort
 os.environ.setdefault("WBT_ORT_THREADS", "1")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
@@ -10,7 +12,7 @@ wp.init()
 from holomotion.src.motion_tracking.actor_observation import launch_motion_actor_observation_warp, motion_actor_observation_dim
 from holomotion.src.motion_tracking.reference_observation import derive_reference_kinematics_torch
 HS = _ROOT
-os.environ["WBT_EVAL_ROBOT_XML"] = os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml")
+os.environ.setdefault("WBT_EVAL_ROBOT_XML", os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml"))
 os.environ["WBT_EVAL_MOTION_DIR"] = sys.argv[2] if (len(sys.argv) > 2 and sys.argv[1] in ("run", "runm")) else os.path.join(_ROOT, "data", "data_stratified_900", "test")
 sys.path.insert(0, os.path.join(HS, "eval"))
 import wbt_rollout as W
@@ -32,7 +34,7 @@ ASCALE = np.array([float(x) for x in _md["action_scale"].split(",")], np.float64
 DEFAULT_O = np.array([float(x) for x in _md["default_joint_pos"].split(",")], np.float64)
 KP_O = np.array([float(x) for x in _md["joint_stiffness"].split(",")], np.float64)
 KD_O = np.array([float(x) for x in _md["joint_damping"].split(",")], np.float64)
-# my 29-dof order (R, sequential = g1.xml)
+# Shared 29-dof order (R, sequential = g1.xml)
 R = ["left_hip_pitch_joint","left_hip_roll_joint","left_hip_yaw_joint","left_knee_joint","left_ankle_pitch_joint","left_ankle_roll_joint",
      "right_hip_pitch_joint","right_hip_roll_joint","right_hip_yaw_joint","right_knee_joint","right_ankle_pitch_joint","right_ankle_roll_joint",
      "waist_yaw_joint","waist_roll_joint","waist_pitch_joint",
@@ -118,6 +120,7 @@ def rollout_metrics(mid):
             "foot_l_pos", "foot_r_pos", "foot_l_z", "foot_r_z", "foot_l_quat", "foot_r_quat",
             "com", "com_vel", "com_rel_obs", "action", "motor_cmd", "tilt", "fell", "kp12_robot"]
     log = {k: [] for k in keys}
+    log["_contact_protocol"] = sim.contact_protocol_description()
     for t in range(T):
         motion = mref.infer(np.zeros(463, np.float32), t)
         win = np.stack([qpos_all[c(t - 1 + k)] for k in range(13)])
@@ -129,6 +132,7 @@ def rollout_metrics(mid):
         q_target = np.empty(29); q_target[IDX] = qt_o
         action = q_target - DEFAULT_R  # approximate action (only for jerk metric, magnitude suffices)
         com_rel = W.build_obs(sim, _dummy, motion, np.zeros(29, np.float32))[-4:].copy()
+        sim.sync_metric_frame()
         tilt = float(np.arccos(np.clip(-sim.projected_gravity_base()[2], -1, 1)))
         lp, lv, lz = sim.foot_state(sim.lfoot); rp, rv, rz = sim.foot_state(sim.rfoot)
         com = sim.com_true(); comv = (com - log["com"][-1]) * W.CONTROL_HZ if log["com"] else np.zeros(3); cur_h = float(sim.data.qpos[2])  # true xipos CoM + finite-diff (unified); obs com_rel above stays proxy
@@ -143,10 +147,14 @@ def rollout_metrics(mid):
         log["action"].append(action.copy()); log["motor_cmd"].append(q_target.copy()); log["tilt"].append(tilt); log["fell"].append(fell)
         log["kp12_robot"].append(sim.data.xpos[sim.kp12_ids].copy())   # HuB 12 keypoints (world)
         sim.pd_step(q_target, KP_R, KD_R)
-    ol = {k: np.array(v) for k, v in log.items()}
+    ol = {k: np.array(v) for k, v in log.items() if not k.startswith("_")}
+    ol["contact_protocol"] = log["_contact_protocol"]
     ol["ref_support_state"] = ref["ref_support_state"][:T]; ol["nominal_h"] = nominal_h
     ol["motion_id"] = mid; ol["seed"] = 0; ol["dt"] = 1.0 / W.CONTROL_HZ; ol["body_mass_total"] = sim.total_mass
-    return M.compute_metrics(ol)
+    m = M.compute_metrics(ol)
+    from result_io import capture_metrics
+    capture_metrics(mid, m)
+    return m
 
 if sys.argv[1] == "runm":
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
@@ -160,9 +168,12 @@ if sys.argv[1] == "runm":
     for mid in my:
         try:
             m = rollout_metrics(mid); res[mid] = {k: float(m.get(k, 0)) for k in _MK}
+            if "contact_protocol" in m:
+                res[mid]["contact_protocol"] = m["contact_protocol"]
+                res[mid]["contact_trace_sha256"] = m["contact_trace_sha256"]
         except Exception as e:
             res[mid] = {"err": str(e)[:120]}; print(f"[err]{mid}:{str(e)[:70]}")
-    json.dump({"tag": tag, "per_motion": res}, open(of, "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(of, "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success_rate={np.mean(sv):.1%} {time.time()-t0:.0f}s")
     sys.exit(0)

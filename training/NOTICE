@@ -1,31 +1,20 @@
-DDC training reference — training/
-===================================
+DDC polygon_w20 baseline training integration
 
-The files under training/ddc_src/ (and train_full.sh) are MODIFIED from the Holosoma framework:
+The vendored training package is sourced from:
+https://gitee.com/zhouyikaizyk/holosoma_train
+Commit: 3c7c182f71780498528d4826d5fccf2580fdb1d5
 
-    Holosoma — Amazon FAR.  https://github.com/amazon-far/holosoma
-    Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
-    Licensed under the Apache License, Version 2.0 (full text in the repository LICENSE file).
+This source is a modified Holosoma training implementation. Training Python,
+numerical configurations, license texts, third-party notices and robot assets
+retain their original bytes. Public packaging removes machine-specific
+launcher defaults and consolidates descriptive documentation. Source and
+release hashes, transformations and exclusions are recorded separately in
+training/baseline_source_manifest.json.
 
-As required by Apache-2.0 §4(b), we state the changes. Modifications for DDC (this work):
+The integration adds source/data verification, an explicit handoff-driven
+launcher and documentation outside the vendored tree. No earlier overlay is
+applied over this pinned baseline.
 
-  - managers/observation/terms/wbt.py
-        added the deployable support-relative dynamic-CoM actor observation
-        (`whole_body_com_rel_support_center`) and the privileged-critic xCoM observation
-        (`whole_body_xcom_rel_support_center`), plus their CoM / capture-point helpers.
-
-  - managers/reward/terms/wbt.py
-        added the human-science balance reward library: capture-point / support-polygon
-        Margin-of-Stability (`_support_polygon_margin`, `_convex_hull_halfspace_margin`),
-        the xCoM computation (`_xcom_xy`) and support determination used by the balance rewards.
-
-  - config_values/wbt/g1/{observation,reward,experiment}.py
-        wired the above into the actor/critic observation groups, the reward weights
-        (paper Table 6), and the FastSAC training hyperparameters (paper Table 6).
-
-  - train_full.sh
-        the multi-GPU FastSAC launch command for the DDC experiment.
-
-These files are a small, readable SUBSET of Holosoma, provided so the DDC method is transparent and
-reproducible in principle. They are NOT a redistribution of the full framework — install upstream
-Holosoma (Apache-2.0) to run them; see TRAINING.md.
+The training dataset is distributed separately under data/LICENSE and
+data/NOTICE. No source-repository example motion datasets or newly trained
+weights are added by this integration.

@@ -13,7 +13,7 @@ repository; this script exports the general actor ONNX (feed it the full per-ste
     python export_onnx.py                          # -> actor_0262000.onnx next to the .pt
     python export_onnx.py --pt <ckpt.pt> --out actor.onnx
 """
-import argparse, os, sys
+import argparse, os, sys, tempfile
 import numpy as np
 import torch
 import torch.nn as nn
@@ -60,6 +60,38 @@ def load_actor(pt):
     return ca.eval()
 
 
+def check_action_outputs(reference, exported, tolerance=1e-4):
+    """Reject shape, nonfinite and numerical failures instead of a false success."""
+    reference = np.asarray(reference)
+    exported = np.asarray(exported)
+    if reference.shape != (29,) or exported.shape != reference.shape:
+        raise ValueError(f"Unexpected action shapes: {reference.shape}, {exported.shape}")
+    if not np.isfinite(reference).all() or not np.isfinite(exported).all():
+        raise ValueError("Nonfinite action in ONNX/reference verification")
+    error = float(np.abs(reference - exported).max())
+    if not np.isfinite(error) or error >= tolerance:
+        raise ValueError(f"ONNX/reference mismatch: max absolute error {error:.6g} >= {tolerance:.6g}")
+    return error
+
+
+def verify_export(path, pt, ort):
+    sys.path.insert(0, HERE)
+    from fast_policy import FastPolicy
+    pol = FastPolicy(pt, os.path.join(PKG, "policy", "robot_config.json"))
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 1
+    so.inter_op_num_threads = 1
+    sess = ort.InferenceSession(path, sess_options=so, providers=["CPUExecutionProvider"])
+    rng = np.random.RandomState(0)
+    worst = 0.0
+    for _ in range(64):
+        obs = rng.randn(463).astype(np.float32)
+        ref = pol.infer(obs, 0)["actions"].reshape(-1)
+        got = sess.run(["actions"], {"obs": obs.reshape(1, -1)})[0].reshape(-1)
+        worst = max(worst, check_action_outputs(ref, got))
+    return worst
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pt", default=os.path.join(PKG, "policy", "model_0262000.pt"))
@@ -68,35 +100,32 @@ def main():
     args = ap.parse_args()
     out = args.out or os.path.join(os.path.dirname(os.path.abspath(args.pt)),
                                    "actor_" + os.path.splitext(os.path.basename(args.pt))[0].split("_")[-1] + ".onnx")
+    try:
+        import onnxruntime as ort
+    except ImportError as exc:
+        raise RuntimeError("Export verification requires onnxruntime; install onnx and onnxruntime first") from exc
 
     actor = load_actor(args.pt)
     dummy = torch.zeros(1, 463)
     kw = dict(input_names=["obs"], output_names=["actions"],
               dynamic_axes={"obs": {0: "batch"}, "actions": {0: "batch"}}, opset_version=args.opset)
+    out = os.path.abspath(out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    # Publish the requested output only after numerical verification succeeds.
+    handle, temporary = tempfile.mkstemp(prefix=".ddc-actor-", suffix=".onnx", dir=os.path.dirname(out))
+    os.close(handle)
     try:
-        torch.onnx.export(actor, dummy, out, dynamo=False, **kw)   # legacy exporter (no onnxscript dep)
-    except TypeError:
-        torch.onnx.export(actor, dummy, out, **kw)                 # older torch without the dynamo kwarg
+        try:
+            torch.onnx.export(actor, dummy, temporary, dynamo=False, **kw)
+        except TypeError:
+            torch.onnx.export(actor, dummy, temporary, **kw)
+        worst = verify_export(temporary, args.pt, ort)
+        os.replace(temporary, out)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     print(f"wrote {out}  (obs=463 -> actions=29)")
-
-    # verify against the numpy reference (fast_policy.py) on random inputs
-    sys.path.insert(0, HERE)
-    from fast_policy import FastPolicy
-    try:
-        import onnxruntime as ort
-    except Exception:
-        print("(install onnxruntime to run the built-in verification)"); return
-    pol = FastPolicy(args.pt, os.path.join(PKG, "policy", "robot_config.json"))
-    so = ort.SessionOptions(); so.intra_op_num_threads = 1
-    sess = ort.InferenceSession(out, sess_options=so, providers=["CPUExecutionProvider"])
-    rng = np.random.RandomState(0); worst = 0.0
-    for _ in range(64):
-        obs = rng.randn(463).astype(np.float32)
-        ref = pol.infer(obs, 0)["actions"].reshape(-1)
-        got = sess.run(["actions"], {"obs": obs.reshape(1, -1)})[0].reshape(-1)
-        worst = max(worst, float(np.abs(ref - got).max()))
-    print(f"max |ONNX - fast_policy| over 64 random obs = {worst:.2e}   "
-          f"{'OK (float32 precision)' if worst < 1e-4 else 'MISMATCH'}")
+    print(f"max |ONNX - fast_policy| over 64 fixed random observations = {worst:.2e}; PASS (< 1e-4)")
 
 
 if __name__ == "__main__":

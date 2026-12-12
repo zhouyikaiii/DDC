@@ -1,0 +1,2 @@
+# The pinned IsaacLab source uses dependencies that still import pkg_resources.
+setuptools<81

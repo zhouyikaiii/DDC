@@ -1,8 +1,8 @@
 """OmniXtreme faithful evaluation: directly run its deploy_mujoco.DeployNode.main_loop (its own obs/base+residual+fk/PD/sim),
-only stub out viewer/visual, wrap mj_step to record qpos. Feed my single-foot clips (converted to its npz format).
+only stub out viewer/visual, wrap mj_step to record qpos. Feed benchmark clips (converted to its npz format).
 Usage: python omni_eval.py sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>
 """
-import os, sys, glob, re, json, time, pickle
+import os, sys, glob, re, json, time, pickle, hashlib, subprocess
 import numpy as np
 os.environ.setdefault("MUJOCO_GL", "egl")
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")   # run CPU-only: its deploy auto-selects CUDA and would mix GPU tensors with the shared CPU kernel (errors on all 90); export CUDA_VISIBLE_DEVICES yourself to override. Must precede any torch/deploy import.
@@ -13,12 +13,49 @@ import mujoco, torch, random
 torch.set_num_threads(1)   # single-thread -> deterministic + don't saturate cores
 
 _SEED = int(os.environ.get("OMNI_SEED", "0"))
+os.environ.setdefault("PYTHONHASHSEED", str(_SEED))
+torch.use_deterministic_algorithms(True)
+try:
+    torch.set_num_interop_threads(1)
+except RuntimeError:
+    pass
+
 def _seed_all(s=_SEED):
     """Fix Python/NumPy/PyTorch RNG so the upstream policy's initial_noise (torch.randn, deploy_mujoco.py)
     and any residual sampling are reproducible. OmniXtreme is a flow policy that REQUIRES an initial-noise
     input, so 'deterministic' means a FIXED (seeded) noise sample, not a zeroed one; we reseed identically
     per clip so each clip's result is independent of run order."""
-    random.seed(s); np.random.seed(s); torch.manual_seed(s)
+    random.seed(s); np.random.seed(s); torch.manual_seed(s); torch.cuda.manual_seed_all(s)
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+def _provenance():
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", REPO, "rev-parse", "HEAD"], text=True
+        ).strip()
+    except Exception:
+        commit = None
+    model_names = ("base_policy_trt.onnx", "residual_policy.onnx", "fk_trt.onnx")
+    return {
+        "condition": "clean" if os.environ.get("OMNI_CLEAN", "1") != "0" else "upstream_noisy",
+        "K": 1,
+        "obs_noise": os.environ.get("OMNI_CLEAN", "1") == "0",
+        "random_action_delay": False,
+        "seed": _SEED,
+        "rngs": ["python", "numpy", "torch", "flow_initial_noise"],
+        "single_thread": True,
+        "repo": os.path.abspath(REPO),
+        "upstream_commit": commit,
+        "model_sha256": {
+            name: _sha256(os.path.join(os.environ.get("OMNI_MODEL_DIR", os.path.join(REPO, "policy")), name)) for name in model_names
+        },
+    }
 
 PERM = np.array([0,3,6,9,13,17,1,4,7,10,14,18,2,5,8,11,15,19,21,23,25,27,12,16,20,22,24,26,28])
 # clip 51-body -> OmniXtreme 30-body (BeyondMimic native order) body remap
@@ -48,19 +85,33 @@ if len(sys.argv) > 2 and sys.argv[1] in ("runs", "fullruns"):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_HS, "eval"))
 from success_metric import foot_fz as FZ, success_of
+import fulllog_native as FN
 
-# ---- wrap mj_step to record qpos + fz ----
-_REC = {"on": False, "qpos": [], "fz": [], "qvel": []}
+# ---- wrap mj_step to capture the live pre-actuation control boundary ----
+_REC = {"on": False, "qpos": [], "fz": [], "qvel": [], "substep": 0}
 _orig_step = mujoco.mj_step
 def _rec_step(m, d, *a, **k):
-    r = _orig_step(m, d, *a, **k)
     if _REC["on"]:
-        _REC["qpos"].append(d.qpos.copy())
-        _REC["qvel"].append(d.qvel.copy())
-        if "_lf" not in _REC:
-            _REC["_lf"] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
-            _REC["_rf"] = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
-        _REC["fz"].append([FZ(m, d, _REC["_lf"]), FZ(m, d, _REC["_rf"])])
+        # main_loop invokes mj_step exactly ``decimation`` times per action.  Capture before its first
+        # physics step, after policy inference has completed.  FN.log_step mj_forward's this same live
+        # MjData, then reads state and foot--world-plane force together; it never reconstructs contacts.
+        if _REC["substep"] % _REC["decimation"] == 0:
+            node = _REC["node"]
+            action = np.asarray(node.prev_action.detach().cpu()).reshape(-1)
+            # FN centrally saves/restores the complete mjSTATE_INTEGRATION around its metric-only
+            # mj_forward.  A full 248-control-frame A/B on left_105 is bitwise identical to the untouched
+            # upstream step path (qpos max_abs=0), including flow-policy history and seeded noise.
+            _REC["prev_com"] = FN.log_step(
+                _REC["flog"], m, d, _REC["lf"], _REC["rf"],
+                len(_REC["qpos"]), action, 50.0, _REC["prev_com"]
+            )
+            _REC["qpos"].append(d.qpos.copy())
+            _REC["qvel"].append(d.qvel.copy())
+            _REC["fz"].append([
+                _REC["flog"]["fz_l"][-1], _REC["flog"]["fz_r"][-1]
+            ])
+        _REC["substep"] += 1
+    r = _orig_step(m, d, *a, **k)
     return r
 mujoco.mj_step = _rec_step
 
@@ -74,6 +125,10 @@ try:  # force onnxruntime single-thread (avoid saturating cores; deploy's onnx s
     _ort.InferenceSession = _S1
 except Exception: pass
 import deploy_mujoco as D
+_model_dir = os.environ.get("OMNI_MODEL_DIR", os.path.join(REPO, "policy"))
+D.BASE_ONNX = os.path.join(_model_dir, "base_policy_trt.onnx")
+D.RESIDUAL_ONNX = os.path.join(_model_dir, "residual_policy.onnx")
+D.FK_QUAT_ONNX = os.path.join(_model_dir, "fk_trt.onnx")
 D.VISUAL = False
 D.add_visual_capsule = lambda *a, **k: None
 # force cpu (source line365 hardcodes 'cuda')
@@ -98,9 +153,8 @@ def clip_to_omni_npz(npz_in, npz_out, static=False):
     return T
 
 def run_one(motion_npz):
-    """Write policy/motion.npz, instantiate DeployNode, run main_loop, return recorded qpos (T,nq)."""
-    import shutil
-    shutil.copy(motion_npz, f"{REPO}/policy/motion.npz")
+    """Run upstream deployment and return one live snapshot per 50-Hz control boundary."""
+    D.get_npz_motion = lambda fp, dev="cpu": _orig_getmotion(motion_npz, "cpu")
     _seed_all()                                      # reseed per clip -> initial_noise + sampling reproducible
     _REC["on"] = False; _REC["qpos"] = []; _REC["fz"] = []; _REC["qvel"] = []
     node = D.DeployNode()
@@ -111,6 +165,14 @@ def run_one(motion_npz):
         for _key in ("action_depaly_decimation", "action_delay_decimation"):
             try: node.config[_key] = [0, 0]
             except Exception: pass
+    _REC["node"] = node
+    _REC["decimation"] = int(node.env.decimation)
+    _REC["substep"] = 0
+    _REC["lf"] = mujoco.mj_name2id(node.env.mj_model, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
+    _REC["rf"] = mujoco.mj_name2id(node.env.mj_model, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
+    _REC["flog"] = FN.new_log()
+    _REC["flog"]["_half_nom"] = 0.5 * 0.78
+    _REC["prev_com"] = None
     _REC["on"] = True
     try:
         node.main_loop()
@@ -132,7 +194,7 @@ def tilt_rad(q_wxyz):
     return float(np.arccos(np.clip(1.0 - 2.0 * (x * x + y * y), -1, 1)))
 
 if sys.argv[1] == "sanity":
-    tmp = "/tmp/omni_sanity.npz"
+    tmp = os.path.join(os.environ.get("DDC_BASELINE_WORK", "/tmp"), "omni_sanity.npz")
     easy = sorted(glob.glob(os.path.join(_ROOT, "data", "data_stratified_900", "test", "sample_*_mj.npz")))[0]
     print("=== A. standing-still sanity (robot should stay standing) ===")
     clip_to_omni_npz(easy, tmp, static=True)
@@ -151,7 +213,7 @@ if sys.argv[1] == "run":
     of = f"{outdir}/{tag}__sh{shard}.json"
     if os.path.exists(of): print(f"[skip]{of}"); sys.exit(0)
     os.makedirs(outdir, exist_ok=True)
-    tmp = f"/tmp/omni_run_sh{shard}.npz"
+    tmp = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/omni_run_sh{shard}.npz"
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     my = mots[shard::nsh]; res = {}; t0 = time.time(); NOM = 0.78
     import contextlib as _c, io as _io
@@ -178,7 +240,7 @@ if sys.argv[1] == "run":
         res[mid] = {"fell": fell, "fall_step": ffi, "T": T, "completion": ffi / T,
                     "final_h": float(heights[-1]), "max_tilt_deg": float(np.degrees(tilts.max())),
                     "ref_lift": ref_lift, "rob_lift": rob_lift, "lift_ratio": lr, "strict_success": strict}
-    json.dump({"tag": tag, "harness": "omnixtreme_native", "per_motion": res}, open(of, "w"))
+    json.dump({"tag": tag, "harness": "omnixtreme_native", **_provenance(), "per_motion": res}, open(of, "w"))
     n = len([v for v in res.values() if "fell" in v])
     fr = np.mean([v["fell"] for v in res.values() if "fell" in v]) if n else 0
     print(f"[done]{tag} sh{shard} {len(my)}mot fall_rate={fr:.1%} {time.time()-t0:.0f}s")
@@ -186,7 +248,7 @@ if sys.argv[1] == "run":
 
 if sys.argv[1] == "runs":
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
-    os.makedirs(outdir, exist_ok=True); tmp = f"/tmp/omni_runs_sh{shard}.npz"
+    os.makedirs(outdir, exist_ok=True); tmp = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/omni_runs_sh{shard}.npz"
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     myl = mots[shard::nsh]; res = {}
     for mid in myl:
@@ -197,22 +259,21 @@ if sys.argv[1] == "runs":
                 hs, m, fz = run_one(tmp)
         except Exception as e:
             res[mid] = {"err": str(e)[:100]}; continue
-        # 5 mj_steps per control step -> subsample to control steps (take end of each step), align to clip frames
-        qs = hs[4::5]; fzs = fz[4::5]
+        # run_one already captures exactly one live sample per control boundary.
+        qs = hs; fzs = fz
         Torig = len(np.load(f"{motion_dir}/sample_{mid}_mj.npz", allow_pickle=True)["joint_pos"])
         n = min(len(qs), Torig); qs = qs[:n]; fzs = fzs[:n]
         base_z = qs[:, 2]; tilt = np.array([tilt_rad(q[3:7]) for q in qs])
         mass = float(np.sum(m.body_mass))
         res[mid] = success_of(fzs[:, 0], fzs[:, 1], base_z, tilt, 0.78, 0.02, mass, mid)
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **_provenance(), "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success={np.mean(sv):.1%}")
     sys.exit(0)
 
 if sys.argv[1] == "fullruns":
-    import fullmetrics_post as FP
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
-    os.makedirs(outdir, exist_ok=True); tmp = f"/tmp/omni_full_sh{shard}.npz"
+    os.makedirs(outdir, exist_ok=True); tmp = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/omni_full_sh{shard}.npz"
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     myl = mots[shard::nsh]; res = {}
     for mid in myl:
@@ -221,14 +282,14 @@ if sys.argv[1] == "fullruns":
             import contextlib as _c, io as _io
             with _c.redirect_stdout(_io.StringIO()):
                 hs, m, fz = run_one(tmp)
-            qv = np.array(_REC["qvel"])
-            qs = hs[4::5]; fzs = fz[4::5]; qvs = qv[4::5]
+            qs = hs; fzs = fz
             Torig = len(np.load(f"{motion_dir}/sample_{mid}_mj.npz", allow_pickle=True)["joint_pos"])
-            n = min(len(qs), Torig); qs = qs[:n]; fzs = fzs[:n]; qvs = qvs[:n]
-            res[mid] = FP.compute(qs, qvs, fzs, m, mid, 0.78, 50.0)
+            n = min(len(qs), Torig)
+            fl_clip = FN.slice_log(_REC["flog"], 0, n)
+            res[mid] = FN.finalize(fl_clip, mid, 0.78, float(np.sum(m.body_mass)), 50.0)
         except Exception as e:
             res[mid] = {"err": str(e)[:100]}
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **_provenance(), "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot success={np.mean(sv) if sv else float('nan'):.1%}")
     sys.exit(0)

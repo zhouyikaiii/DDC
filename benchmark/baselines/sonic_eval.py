@@ -3,10 +3,12 @@ G1 mode: encoder fills only 4 terms (mode_4=0, motion_jpos/jvel 10 frames step5,
 decoder = token_state(64) + his[ang_vel, jpos-def, jvel, lastact, grav] each 10 frames (old->new). Joint order = IsaacLab interleaved.
 Usage: sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>"""
 import os, sys, json, glob, re, numpy as np, onnxruntime as ort, onnx
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 os.environ.setdefault("WBT_ORT_THREADS", "1")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 HS = _ROOT
-os.environ["WBT_EVAL_ROBOT_XML"] = os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml")
+os.environ.setdefault("WBT_EVAL_ROBOT_XML", os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml"))
 if len(sys.argv) > 2 and sys.argv[1] in ("run", "runs", "fullruns"):
     os.environ["WBT_EVAL_MOTION_DIR"] = sys.argv[2]
 else:
@@ -122,7 +124,7 @@ if sys.argv[1] in ("runs", "fullruns"):
             res[mid] = {"err": str(e)[:100]}; continue
         base_z = hs[:, 2]; tilt = np.array([tilt_of(q[3:7]) for q in hs])
         res[mid] = success_of(hs[:, 7], hs[:, 8], base_z, tilt, nom_h, 1.0 / W.CONTROL_HZ, sim.total_mass, mid)
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]; fl = [v["fell"] for v in res.values() if "fell" in v]
     print(f"[done]{tag} n={len(sv)} full_success={np.mean(sv):.1%} fell={np.mean(fl):.1%}")
     sys.exit(0)

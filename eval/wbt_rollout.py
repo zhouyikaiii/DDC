@@ -16,6 +16,7 @@ import re
 
 import mujoco
 import numpy as np
+from contact_protocol import FootGroundContactProtocol, mj_forward_preserving_integration
 # onnxruntime is imported lazily inside WBTPolicy (the legacy per-motion-ONNX path). The benchmark
 # entry point run_eval.py scores model_0262000.pt via FastPolicy and needs only numpy / mujoco / torch.
 
@@ -219,6 +220,7 @@ class G1Sim:
         self.torso = self.bid("torso_link")
         self.lfoot = self.bid("left_ankle_roll_link")
         self.rfoot = self.bid("right_ankle_roll_link")
+        self.contact_protocol = FootGroundContactProtocol(m, (self.lfoot, self.rfoot))
         # HuB 12 tracking keypoints (hips, knees, ankles, shoulders, elbows, wrists L/R) for track error
         self.kp12_ids = [self.bid(n) for n in (
             "left_hip_pitch_link", "right_hip_pitch_link", "left_knee_link", "right_knee_link",
@@ -278,7 +280,7 @@ class G1Sim:
         # THEN integrates, so on return those lag qpos/qvel by one substep. Re-sync them so the next
         # build_obs + log read ONE consistent physical state (mirrors the settle_freeze mj_forward). This
         # only recomputes derived qtys — it does not integrate, so the physics trajectory is unchanged.
-        mujoco.mj_forward(self.model, self.data)
+        mj_forward_preserving_integration(self.model, self.data)
 
     def settle_freeze(self, n_steps=50):
         """Deploy-style freeze-frame0. The robot is held RIGID at the exact frame-0 configuration (base
@@ -298,7 +300,7 @@ class G1Sim:
         # refresh xpos/xipos/derived from the final frozen qpos: the loop overwrites qpos AFTER the last
         # mj_step, so without this the first logged frame's CoM/keypoints lag one config (<1 mm). One
         # mj_forward removes that lag; it does not integrate, so the physics/handoff are unchanged.
-        mujoco.mj_forward(self.model, self.data)
+        mj_forward_preserving_integration(self.model, self.data)
 
     # --- state getters ---
     def base_quat_xyzw(self):
@@ -393,20 +395,19 @@ class G1Sim:
         return wxyz_to_xyzw(self.data.xquat[bid])
 
     def foot_contact_fz(self, bid):
-        """sum of normal (z) ground reaction force on the given foot body's geoms."""
-        fz = 0.0
-        d, m = self.data, self.model
-        for i in range(d.ncon):
-            c = d.contact[i]
-            b1 = m.geom_bodyid[c.geom1]
-            b2 = m.geom_bodyid[c.geom2]
-            # foot geoms belong to bid or its child sphere links -> check body chain root
-            if _is_foot(m, b1, bid) or _is_foot(m, b2, bid):
-                f = np.zeros(6)
-                mujoco.mj_contactForce(m, d, i, f)
-                # contact frame: force[0] is normal along contact normal (world z ~ up for flat ground)
-                fz += abs(f[0])
-        return fz
+        """Foot-descendant against world-plane normal GRF (self contacts excluded)."""
+        return self.contact_protocol.force(self.data, bid)
+
+    def contact_protocol_description(self):
+        return self.contact_protocol.describe((self.lfoot, self.rfoot))
+
+    def sync_metric_frame(self):
+        """Synchronize derived state/contact on the live control-boundary ``MjData``.
+
+        Call only after policy inference and before reading any metric channel.  ``mj_forward``
+        does not integrate, so the commanded trajectory/history is unchanged.
+        """
+        mj_forward_preserving_integration(self.model, self.data)
 
     def apply_torque(self, tau):
         self.data.qfrc_applied[:] = 0.0
@@ -414,18 +415,6 @@ class G1Sim:
 
     def step(self):
         mujoco.mj_step(self.model, self.data)
-
-
-def _is_foot(m, body_id, foot_root):
-    """True if body_id is foot_root or a descendant of it (sphere contact links)."""
-    b = body_id
-    for _ in range(8):
-        if b == foot_root:
-            return True
-        if b == 0:
-            return False
-        b = m.body_parentid[b]
-    return False
 
 
 def _body_linvel_world(model, data, bid):
@@ -679,6 +668,9 @@ def run_rollout(onnx_path: str, motion_id: str, max_frames: int | None = None, s
         if WBT_ENABLE_TARGET_CLAMP and policy.dof_pos_lower is not None:  # deploy joint clamp (default OFF)
             q_target = np.clip(q_target, policy.dof_pos_lower, policy.dof_pos_upper)
 
+        # Metric frame: same live control-boundary MjData for state and foot--ground contact.  Inference
+        # has already consumed the official state, so this non-integrating sync cannot alter its input.
+        sim.sync_metric_frame()
         # log TRUE world state (pre-step: the state the policy acted on); qvel is the CLEAN velocity
         tilt = float(np.arccos(np.clip(-sim.projected_gravity_base()[2], -1, 1)))
         lp, lv, lz = sim.foot_state(sim.lfoot); rp, rv, rz = sim.foot_state(sim.rfoot)
@@ -720,6 +712,7 @@ def run_rollout(onnx_path: str, motion_id: str, max_frames: int | None = None, s
     out_log["seed"] = seed
     out_log["dt"] = 1.0 / CONTROL_HZ
     out_log["body_mass_total"] = sim.total_mass
+    out_log["contact_protocol"] = sim.contact_protocol_description()
     if verbose:
         print(f"  [{motion_id} seed{seed}] T={T} fell={bool(out_log['fell'][-1])} "
               f"base_h={out_log['base_pos'][-1,2]:.3f} tilt={np.degrees(out_log['tilt'][-1]):.1f}deg")

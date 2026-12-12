@@ -2,6 +2,8 @@
 com = mass-weighted xipos; com_vel = finite-diff (needs threaded prev_com); com_rel_obs zeroed (only take metrics not depending on it).
 Usage: log=new_log(); pc=None; per step pc=log_step(log,m,d,lf,rf,t,action,HZ,pc); at end finalize(log,mid,nom_h,mass,HZ)."""
 import os, numpy as np, metrics as M
+import mujoco
+from contact_protocol import describe_contact_protocol, mj_forward_preserving_integration
 MK = ["success", "success_sustained", "track_fail", "fell", "hop_count", "swing_touched", "time_to_fall",
       "xcom_margin_ap_min", "xcom_margin_ml_min", "xcom_margin_ap_mean", "xcom_margin_ml_mean", "com_margin_ap_mean", "com_margin_ml_mean", "com_margin_ap_min", "com_margin_ml_min", "xcom_margin_viol_dur", "xcom_min_ttb", "xcom_low_ttb_events",
       "slippage_mm_s", "action_jerk_rms", "dof_vel_jerk_rms", "track_Epos", "track_Evel", "track_Eacc"]
@@ -15,16 +17,25 @@ def new_log():
 def _xyzw(q_wxyz):  # mujoco xquat/qpos quat = wxyz -> xyzw
     return np.array([q_wxyz[1], q_wxyz[2], q_wxyz[3], q_wxyz[0]])
 
-def log_step(log, m, d, lf, rf, t, action, HZ, prev_com, fz_l=None, fz_r=None):
+def log_step(log, m, d, lf, rf, t, action, HZ, prev_com, fz_l=None, fz_r=None, sync=True):
     from success_metric import foot_fz as FZ
+    # Synchronize the same live rollout MjData, then read *all* state/contact channels from it.  Native
+    # adapters call this after inference and before applying the new control, so policy behavior/history
+    # are unchanged by this non-integrating forward pass.
+    if sync:
+        mj_forward_preserving_integration(m, d)
+    if "_contact_protocol" not in log:
+        log["_contact_protocol"] = describe_contact_protocol(m, (lf, rf))
     bp = d.qpos[0:3].copy(); bq = _xyzw(d.qpos[3:7])
     tilt = float(np.arccos(np.clip(1 - 2 * (bq[0] ** 2 + bq[1] ** 2), -1, 1)))
     fll = log.get("_fell", False) or (bp[2] < log["_half_nom"]) or (tilt > 1.0)
     log["_fell"] = fll
     com = (d.xipos * m.body_mass[:, None]).sum(0) / m.body_mass.sum()
     cv = (com - prev_com) * HZ if prev_com is not None else np.zeros(3)
-    zl = float(fz_l) if fz_l is not None else float(FZ(m, d, lf))
-    zr = float(fz_r) if fz_r is not None else float(FZ(m, d, rf))
+    # Deliberately recompute from this just-synchronized live frame; optional legacy arguments are
+    # accepted for call-site compatibility but cannot inject an old or differently timed force trace.
+    zl = float(FZ(m, d, lf))
+    zr = float(FZ(m, d, rf))
     log["t"].append(t / HZ); log["base_pos"].append(bp); log["base_quat"].append(bq)
     log["base_angvel"].append(d.qvel[3:6].copy()); log["base_linvel"].append(d.qvel[0:3].copy())
     log["qvel"].append(d.qvel[6:].copy())
@@ -42,11 +53,22 @@ def log_step(log, m, d, lf, rf, t, action, HZ, prev_com, fz_l=None, fz_r=None):
     return com
 
 def finalize(log, mid, nom_h, mass, HZ):
+    protocol = log.pop("_contact_protocol", None)
     for k in ("_fell", "_half_nom"): log.pop(k, None)
     ol = {k: np.array(v) for k, v in log.items()}
     ol["motion_id"] = mid; ol["nominal_h"] = float(nom_h); ol["dt"] = 1.0 / HZ; ol["body_mass_total"] = float(mass)
+    if protocol is not None: ol["contact_protocol"] = protocol
     _dp = os.environ.get("WBT_DUMP_FLOG")
     if _dp:
         import pickle; pickle.dump(ol, open(_dp, "wb"))
     m = M.compute_metrics(ol)
-    return {k: float(m.get(k, 0)) for k in MK}
+    from result_io import capture_metrics
+    capture_metrics(mid, m)
+    return m
+
+def slice_log(log, start, stop):
+    """Slice live per-frame channels while preserving contact/fall metadata."""
+    out = {}
+    for key, value in log.items():
+        out[key] = value[start:stop] if key in _KEYS else value
+    return out

@@ -11,3 +11,22 @@ results/
 data/data_stratified_900/train/
 data/data_stratified_900/val/
 data/data_stratified_900/test/
+
+# Generated outputs from the vendored training framework.
+training/holosoma_baseline/logs/
+training/holosoma_baseline/logs_eval/
+training/holosoma_baseline/outputs/
+training/holosoma_baseline/wandb/
+training/holosoma_baseline/src/holosoma/holosoma/data/robots/converted/
+training/holosoma_baseline/src/holosoma/holosoma/data/robots/converted_rank*/
+*.egg-info/
+
+# Local environments, external models and generated runs.
+.pytest_cache/
+.venv/
+external/
+models/
+runs/
+outputs/
+wandb/
+.env

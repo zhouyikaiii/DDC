@@ -3,10 +3,12 @@
 Layout: [command x5, anchor x5, angvel x5, jpos x5, jvel x5, act x5] (blocked per term, old->new within block).
 Usage: python mosaic_eval.py sanity [histflip] | run <motion_dir> <tag> <shard> <nsh> <outdir> [histflip]"""
 import os, sys, json, glob, re, time, numpy as np, onnxruntime as ort, onnx
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 os.environ.setdefault("WBT_ORT_THREADS", "1")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 HS = _ROOT
-os.environ["WBT_EVAL_ROBOT_XML"] = os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml")
+os.environ.setdefault("WBT_EVAL_ROBOT_XML", os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml"))
 sys.path.insert(0, os.path.join(HS, "eval"))
 MOTION_DIR_ENV = sys.argv[2] if (len(sys.argv) > 2 and sys.argv[1] in ("run", "runs", "fullruns")) else os.path.join(_ROOT, "data", "data_stratified_900", "test")
 os.environ["WBT_EVAL_MOTION_DIR"] = MOTION_DIR_ENV
@@ -165,7 +167,7 @@ if sys.argv[1] in ("runs", "fullruns"):  # unified metrics.py success metric
             res[mid] = {"err": str(e)[:100]}; continue
         base_z = hs[:, 2]; tilt = np.array([tilt_of(q[3:7]) for q in hs])
         res[mid] = success_of(hs[:, 9], hs[:, 10], base_z, tilt, nom_h, 1.0 / W.CONTROL_HZ, sim.total_mass, mid)
-    json.dump({"tag": tag, "per_motion": res}, open(of, "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(of, "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success={np.mean(sv):.1%}")
     sys.exit(0)

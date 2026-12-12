@@ -1,4 +1,4 @@
-"""Score protomotions on the single-foot balance benchmark: replicate run_rollout logging, actions via protomotions adapter, same 0.20 dof_vel noise condition.
+"""ProtoMotions evaluation on the shared G1 plant with the common true-state metric logger.
 Usage:
   python proto_eval.py <motion_dir> <tag> <shard> <nsh> <K> <outdir>
   python proto_eval.py sanity                        # wiring check on a few released test clips (still needs PROTO_ONNX)"""
@@ -7,7 +7,7 @@ from onnx import numpy_helper
 os.environ.setdefault("WBT_ORT_THREADS", "1")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 HS = _ROOT
-os.environ["WBT_EVAL_ROBOT_XML"] = os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml")
+os.environ.setdefault("WBT_EVAL_ROBOT_XML", os.path.join(HS, "robot", "g1_29dof", "g1_29dof.xml"))
 _SANITY = len(sys.argv) > 1 and sys.argv[1] == "sanity"
 if _SANITY:
     motion_dir = os.path.join(HS, "data", "data_stratified_900", "test")   # sanity runs on the released test clips
@@ -28,6 +28,8 @@ except Exception: pass
 
 
 PROTO = os.environ["PROTO_ONNX"]
+PROTO_DOF_VEL_NOISE = float(os.environ.get("PROTO_NOISE", "0.0"))
+PROTO_DOF_VEL_DELAY = int(os.environ.get("PROTO_DELAY", "0"))
 sess = ort.InferenceSession(PROTO, providers=["CPUExecutionProvider"])
 outn = [o.name for o in sess.get_outputs()]
 # default pose + dof_names (dummy policy for computing com_rel)
@@ -44,7 +46,7 @@ MK = ["success", "success_sustained", "track_fail", "fell", "swing_touched", "ho
       "foot_yaw_drift", "com_dev_pos_mean", "com_dev_pos_max", "com_dev_vel_mean", "xcom_margin_ap_min",
       "xcom_margin_ml_min", "xcom_margin_ap_mean", "xcom_margin_ml_mean", "com_margin_ap_mean", "com_margin_ml_mean", "com_margin_ap_min", "com_margin_ml_min", "xcom_margin_viol_dur", "xcom_min_ttb", "xcom_low_ttb_events", "slippage_mm_s", "action_jerk_rms", "dof_vel_jerk_rms", "track_Epos", "track_Evel", "track_Eacc"]
 
-def rollout(motion_id, seed, dof_vel_noise=float(os.environ.get("PROTO_NOISE","0.20")), dof_vel_delay=int(os.environ.get("PROTO_DELAY","1"))):
+def rollout(motion_id, seed, dof_vel_noise=PROTO_DOF_VEL_NOISE, dof_vel_delay=PROTO_DOF_VEL_DELAY):
     ref = W.load_motion_npz(motion_id); mref = W.NpzMotionReference(ref["npz"]); T = ref["T"]
     sim = W.G1Sim(dof_names); rng = np.random.RandomState(seed)
     sim.reset_to(ref["base_pos0"], ref["base_quat0"], ref["joint_pos0"]); sim.settle_freeze(n_steps=50)
@@ -54,6 +56,7 @@ def rollout(motion_id, seed, dof_vel_noise=float(os.environ.get("PROTO_NOISE","0
             "foot_l_pos", "foot_r_pos", "foot_l_z", "foot_r_z", "foot_l_quat", "foot_r_quat",
             "com", "com_vel", "com_rel_obs", "action", "motor_cmd", "tilt", "fell", "kp12_robot"]
     log = {k: [] for k in keys}
+    log["_contact_protocol"] = sim.contact_protocol_description()
     for t in range(T):
         motion = mref.infer(np.zeros(463, np.float32), t)
         clean_dv = sim.dof_vel(); sub = sim._vel_hist_sub
@@ -80,6 +83,7 @@ def rollout(motion_id, seed, dof_vel_noise=float(os.environ.get("PROTO_NOISE","0
         kd = np.asarray(od["damping_targets"]).reshape(-1)[:29].astype(np.float64)
         action = np.asarray(od["actions"]).reshape(-1)[:29].astype(np.float64)
         hist = action.reshape(1, 1, 29).astype(np.float32); last_act = action.astype(np.float32)
+        sim.sync_metric_frame()
         tilt = float(np.arccos(np.clip(-sim.projected_gravity_base()[2], -1, 1)))
         lp, lv, lz = sim.foot_state(sim.lfoot); rp, rv, rz = sim.foot_state(sim.rfoot)
         com = sim.com_true(); comv = (com - log["com"][-1]) * W.CONTROL_HZ if log["com"] else np.zeros(3); cur_h = float(sim.data.qpos[2])  # true xipos CoM + finite-diff (unified); obs com_rel above stays proxy
@@ -94,7 +98,8 @@ def rollout(motion_id, seed, dof_vel_noise=float(os.environ.get("PROTO_NOISE","0
         log["action"].append(action.copy()); log["motor_cmd"].append(q_target.copy()); log["tilt"].append(tilt); log["fell"].append(fell)
         log["kp12_robot"].append(sim.data.xpos[sim.kp12_ids].copy())   # HuB 12 keypoints (world)
         sim.pd_step(q_target, kp, kd)
-    ol = {k: np.array(v) for k, v in log.items()}
+    ol = {k: np.array(v) for k, v in log.items() if not k.startswith("_")}
+    ol["contact_protocol"] = log["_contact_protocol"]
     ol["ref_support_state"] = ref["ref_support_state"][:T]; ol["nominal_h"] = nominal_h
     ol["motion_id"] = motion_id; ol["seed"] = seed; ol["dt"] = 1.0 / W.CONTROL_HZ; ol["body_mass_total"] = sim.total_mass
     return ol
@@ -125,9 +130,26 @@ mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in gl
 my = mots[shard::nsh]; res = {}; t0 = time.time()
 for mid in my:
     acc = {k: 0.0 for k in MK}
+    contact_meta = None
     for s in range(K):
         m = M.compute_metrics(rollout(mid, s))
+        if K == 1:
+            from result_io import capture_metrics
+            capture_metrics(mid, m)
         for k in MK: acc[k] += float(m.get(k, 0))
+        if contact_meta is None and "contact_protocol" in m:
+            contact_meta = (m["contact_protocol"], m["contact_trace_sha256"])
     res[mid] = {k: acc[k] / K for k in MK}
-json.dump({"tag": tag, "K": K, "per_motion": res}, open(of, "w"))
+    if contact_meta is not None:
+        res[mid]["contact_protocol"] = contact_meta[0]
+        res[mid]["contact_trace_sha256"] = contact_meta[1]
+json.dump({
+    "tag": tag,
+    "condition": "clean" if PROTO_DOF_VEL_NOISE == 0.0 and PROTO_DOF_VEL_DELAY == 0 else "nonclean",
+    "K": K,
+    "obs_noise": bool(PROTO_DOF_VEL_NOISE != 0.0),
+    "random_action_delay": False,
+    "seed": 0 if K == 1 else list(range(K)),
+    "per_motion": res,
+}, open(of, "w"))
 print(f"[done]{tag} sh{shard} {len(my)}mot {time.time()-t0:.0f}s")

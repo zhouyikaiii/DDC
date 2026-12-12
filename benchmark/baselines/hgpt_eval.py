@@ -2,8 +2,15 @@
 Usage:
   python hgpt_eval.py sanity                         # end-to-end sanity with its bundled walking clip
   python hgpt_eval.py run <motion_dir> <tag> <shard> <nsh> <K> <outdir>   # batch over my single-foot clips
+
+The released Transformer checkpoint is rank-3 ``obs[batch, history, dim]`` while the legacy MLP is
+rank-2 ``obs[batch, dim]``.  This adapter inspects the actual ONNX input and selects the matching
+upstream inference wrapper.  In particular, the official ``pns_wo_priv216_trans.onnx`` has a fixed
+history length of 16; the current upstream CLI default of 4 is incompatible with that graph.
 """
-import os, sys, json, glob, re, time
+import os, sys, json, glob, re, time, hashlib, subprocess
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 os.environ.setdefault("MUJOCO_GL", "egl")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 _HGPT_REPO = os.environ["HUMANOID_GPT_REPO"]
@@ -18,9 +25,12 @@ if len(sys.argv)>2 and sys.argv[1] in ("runs","fullruns"): os.environ["WBT_EVAL_
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_HS, "eval"))
 from success_metric import foot_fz as FZ, success_of
+from contact_protocol import mj_forward_preserving_integration
+import fulllog_native as FN
 from tracking import constants as consts
 from tracking.convert_qpos2kpt import qpos2kpt
 from tracking.infer_utils import (G1TrackMjSim, G1TrackInferFn, g1_infer_env_config, apply_ema_qpos)
+from projects.transformer.infer_utils import G1TrackTransformerInferFn
 from tracking.policy import Args as PolicyArgs, get_policy_onnx
 try:  # force onnxruntime single-thread (avoid saturating cores)
     import onnxruntime as _ort
@@ -33,17 +43,80 @@ try:  # force onnxruntime single-thread (avoid saturating cores)
 except Exception: pass
 
 ONNX = os.environ["HGPT_ONNX"]
+POLICY_TYPE_REQUESTED = os.environ.get("HGPT_POLICY_TYPE", "auto").strip().lower()
+if POLICY_TYPE_REQUESTED not in ("auto", "mlp", "transformer"):
+    raise ValueError("HGPT_POLICY_TYPE must be one of: auto, mlp, transformer")
 FREQ = 50; CTRL_DT = 1.0 / FREQ
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _model_provenance():
+    try:
+        upstream_commit = subprocess.check_output(
+            ["git", "-C", _HGPT_REPO, "rev-parse", "HEAD"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        upstream_commit = None
+    sim_xml = os.path.abspath(str(consts.TRACK_XML))
+    included_robot_xml = os.path.join(os.path.dirname(sim_xml), "g1_mjx_track.xml")
+    return {
+        "onnx": os.path.abspath(ONNX),
+        "onnx_sha256": _sha256(ONNX),
+        "upstream_repo": os.path.abspath(_HGPT_REPO),
+        "upstream_commit": upstream_commit,
+        "sim_xml": sim_xml,
+        "sim_xml_sha256": _sha256(sim_xml),
+        "included_robot_xml": included_robot_xml,
+        "included_robot_xml_sha256": _sha256(included_robot_xml),
+    }
 
 def build_harness():
     env_cfg = g1_infer_env_config(ctrl_dt=CTRL_DT)
+    # Both upstream policy classes share the same ORT plumbing.  The graph rank below is authoritative
+    # for choosing the stateful inference wrapper; the filename is used only for this provisional class.
+    provisional_type = POLICY_TYPE_REQUESTED
+    if provisional_type == "auto":
+        provisional_type = "transformer" if "_trans" in os.path.basename(ONNX).lower() else "mlp"
     try:
-        _pa = PolicyArgs(load_path=ONNX, policy_type="mlp")       # the upstream revision used in the paper
+        _pa = PolicyArgs(load_path=ONNX, policy_type=provisional_type)
     except TypeError:
-        _pa = PolicyArgs(onnx_track=ONNX, policy_type="mlp")      # later upstream renamed the arg load_path -> onnx_track
+        _pa = PolicyArgs(onnx_track=ONNX, policy_type=provisional_type)
     policy = get_policy_onnx(_pa)
+    input_shape = list(policy.onnx_model.get_inputs()[0].shape)
+    if len(input_shape) == 3:
+        detected_type = "transformer"
+        model_history_len = input_shape[1]
+        if not isinstance(model_history_len, int) or model_history_len < 1:
+            raise ValueError(f"Transformer ONNX must have a fixed history dimension, got {input_shape}")
+    elif len(input_shape) == 2:
+        detected_type = "mlp"
+        model_history_len = None
+    else:
+        raise ValueError(f"unsupported Humanoid-GPT ONNX input shape: {input_shape}")
+    if POLICY_TYPE_REQUESTED != "auto" and POLICY_TYPE_REQUESTED != detected_type:
+        raise ValueError(
+            f"HGPT_POLICY_TYPE={POLICY_TYPE_REQUESTED!r} conflicts with ONNX input shape {input_shape} "
+            f"(detected {detected_type})")
     mj_sim = G1TrackMjSim(init_qpos=consts.DEFAULT_QPOS.copy(), headless=True, ctrl_dt=CTRL_DT)
-    infer_fn = G1TrackInferFn(env_cfg, mj_sim.mj_model, policy, privileged=False)
+    if detected_type == "transformer":
+        requested_history = int(os.environ.get("HGPT_HISTORY_LEN", model_history_len))
+        if requested_history != model_history_len:
+            raise ValueError(
+                f"HGPT_HISTORY_LEN={requested_history} conflicts with fixed ONNX history={model_history_len}")
+        infer_fn = G1TrackTransformerInferFn(
+            env_cfg, mj_sim.mj_model, policy, privileged=False, history_len=model_history_len)
+    else:
+        infer_fn = G1TrackInferFn(env_cfg, mj_sim.mj_model, policy, privileged=False)
+    infer_fn._fddc_policy_type = detected_type
+    infer_fn._fddc_input_shape = input_shape
+    infer_fn._fddc_history_len = model_history_len
+    print(f"Humanoid-GPT policy={detected_type} input={input_shape} history={model_history_len}")
     convert_model = mujoco.MjModel.from_xml_path(str(consts.TRACK_XML))
     return env_cfg, mj_sim, infer_fn, convert_model
 
@@ -66,22 +139,40 @@ def foot_z(model, qpos):
     d = _FKD["d"]; d.qpos[:len(qpos)] = qpos; mujoco.mj_kinematics(model, d)
     return float(d.xpos[_FKD["lf"], 2]), float(d.xpos[_FKD["rf"], 2])
 
-_QV = []
-def rollout(mj_sim, infer_fn, ref_traj):
-    """Run one reference, return per-frame qpos log + fall info. sim starts from DEFAULT_QPOS (its deployment protocol)."""
+def rollout(mj_sim, infer_fn, ref_traj, flog=None):
+    """Run one reference and sample the live, pre-actuation control boundary.
+
+    Policy inference happens first, exactly as upstream.  We then ``mj_forward`` and capture state plus
+    foot--world-plane contact from that same live ``MjData`` before applying the inferred target.  The
+    non-integrating sync therefore changes neither Transformer history nor the policy input for the frame.
+    """
     state = mj_sim.init_state(); state = mj_sim.reset(state)
-    infer_fn.info["last_action"][:] = 0.0; infer_fn.info["step"] = 0
-    T = len(ref_traj["qpos"]); hs = []; fzs = []; _QV.clear()
+    if hasattr(infer_fn, "reset_history"):
+        infer_fn.reset_history()
+    else:
+        infer_fn.info["last_action"][:] = 0.0
+        infer_fn.info["nn_action"][:] = 0.0
+    infer_fn.info["step"] = 0
+    T = len(ref_traj["qpos"]); hs = []; fzs = []
     gm = mj_sim.mj_model
     _lf = mujoco.mj_name2id(gm, mujoco.mjtObj.mjOBJ_BODY, "left_ankle_roll_link")
     _rf = mujoco.mj_name2id(gm, mujoco.mjtObj.mjOBJ_BODY, "right_ankle_roll_link")
+    if flog is not None:
+        flog["_half_nom"] = 0.5 * float(consts.DEFAULT_QPOS[2])
+        prev_com = None
     for t in range(T):
         ref_curr = idx(ref_traj, t); ref_next = idx(ref_traj, min(t + 1, T - 1))
         mt = infer_fn.infer_onnx(state, {"ref_curr": ref_curr, "ref_next": ref_next})
-        state = mj_sim.step(state, mt)
+        # Capture after inference but before actuation: policy/history semantics stay upstream-exact.
+        mj_forward_preserving_integration(gm, state.mj_data)
         hs.append(state.mj_data.qpos.copy())
-        _QV.append(state.mj_data.qvel.copy())
         fzs.append([FZ(gm, state.mj_data, _lf), FZ(gm, state.mj_data, _rf)])
+        if flog is not None:
+            action = np.asarray(infer_fn.info["nn_action"]).reshape(-1)
+            prev_com = FN.log_step(
+                flog, gm, state.mj_data, _lf, _rf, t, action, FREQ, prev_com, sync=False
+            )
+        state = mj_sim.step(state, mt)
     return np.array(hs), ref_traj, np.array(fzs)
 
 def tilt_of(quat_wxyz):
@@ -103,6 +194,22 @@ if sys.argv[1] == "sanity":
     ffi = int(np.argmax((heights < 0.4) | (tilts > 70))) if fell else len(hs)
     print(f"walking sanity: {'fell' if fell else 'stood/completed'} @step{ffi}/{len(hs)} final_h={heights[-1]:.3f} max_tilt={tilts.max():.1f}deg final_tilt={tilts[-1]:.1f}deg")
     print("-> if completed without falling = full harness wiring correct")
+    sanity_out = os.environ.get("HGPT_SANITY_OUT")
+    if sanity_out:
+        os.makedirs(os.path.dirname(os.path.abspath(sanity_out)), exist_ok=True)
+        json.dump({
+            "passed": not fell,
+            "frames": len(hs),
+            "fall_step": ffi,
+            "final_height": float(heights[-1]),
+            "max_tilt_deg": float(tilts.max()),
+            "final_tilt_deg": float(tilts[-1]),
+            "policy_type": infer_fn._fddc_policy_type,
+            "onnx_input_shape": infer_fn._fddc_input_shape,
+            "history_len": infer_fn._fddc_history_len,
+            **_model_provenance(),
+        }, open(sanity_out, "w"), indent=2)
+        print(f"wrote sanity result: {sanity_out}")
     sys.exit(0)
 
 if sys.argv[1] == "run":
@@ -147,7 +254,11 @@ if sys.argv[1] == "run":
                     "final_h": float(heights[-1]), "max_tilt_deg": float(np.degrees(tilts.max())),
                     "joint_track_err": jerr, "ref_lift": ref_lift, "rob_lift": rob_lift,
                     "lift_ratio": lift_ratio, "strict_success": strict}
-    json.dump({"tag": tag, "K": K, "harness": "humanoid_gpt_native", "per_motion": res}, open(of, "w"))
+    json.dump({"tag": tag, "K": K, "harness": "humanoid_gpt_native",
+               "policy_type": infer_fn._fddc_policy_type,
+               "onnx_input_shape": infer_fn._fddc_input_shape,
+               "history_len": infer_fn._fddc_history_len,
+               **_model_provenance(), "per_motion": res}, open(of, "w"))
     n = len([v for v in res.values() if "fell" in v])
     fr = np.mean([v["fell"] for v in res.values() if "fell" in v]) if n else 0
     print(f"[done]{tag} sh{shard} {len(my)}mot fall_rate={fr:.2%} {time.time()-t0:.0f}s")
@@ -172,13 +283,17 @@ if sys.argv[1] == "runs":
         sl = slice(off, min(off + Torig, len(hs)))
         base_z = hs[sl, 2]; tilt = np.array([tilt_of(q[3:7]) for q in hs[sl]])
         res[mid] = success_of(fzs[sl, 0], fzs[sl, 1], base_z, tilt, NOM, 0.02, mass, mid)
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "harness": "humanoid_gpt_native",
+               "policy_type": infer_fn._fddc_policy_type,
+               "onnx_input_shape": infer_fn._fddc_input_shape,
+               "history_len": infer_fn._fddc_history_len,
+               **_model_provenance(), "per_motion": res},
+              open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success={np.mean(sv):.1%}")
     sys.exit(0)
 
 if sys.argv[1] == "fullruns":
-    import fullmetrics_post as FP
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
     os.makedirs(outdir, exist_ok=True)
     env_cfg, mj_sim, infer_fn, convert_model = build_harness()
@@ -189,14 +304,20 @@ if sys.argv[1] == "fullruns":
         d = dict(np.load(f"{motion_dir}/sample_{mid}_mj.npz", allow_pickle=True))
         try:
             ref = make_ref(convert_model, d["joint_pos"], float(np.array(d["fps"]).reshape(-1)[0]))
-            hs, ref_traj, fzs = rollout(mj_sim, infer_fn, ref)
-            qv = np.array(_QV)
+            fl_ = FN.new_log()
+            hs, ref_traj, fzs = rollout(mj_sim, infer_fn, ref, flog=fl_)
             Torig = len(d["joint_pos"]); off = round(0.5 * FREQ)
-            sl = slice(off, min(off + Torig, len(hs)))
-            res[mid] = FP.compute(hs[sl], qv[sl], fzs[sl], gm, mid, NOM, 50.0)
+            stop = min(off + Torig, len(hs))
+            fl_clip = FN.slice_log(fl_, off, stop)
+            res[mid] = FN.finalize(fl_clip, mid, NOM, float(np.sum(gm.body_mass)), FREQ)
         except Exception as e:
             res[mid] = {"err": str(e)[:100]}
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "harness": "humanoid_gpt_native",
+               "policy_type": infer_fn._fddc_policy_type,
+               "onnx_input_shape": infer_fn._fddc_input_shape,
+               "history_len": infer_fn._fddc_history_len,
+               **_model_provenance(), "per_motion": res},
+              open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot success={np.mean(sv) if sv else float('nan'):.1%}")
     sys.exit(0)

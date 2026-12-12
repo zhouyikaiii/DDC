@@ -1,0 +1,19 @@
+{
+  "benchmark-v1": {
+    "files": {
+      "eval/wbt_rollout.py": "6e7483950b3a0f207815a9935b814061c2dcb6ae4345f62ab35cef3eeed33d7c",
+      "eval/metrics.py": "9d96f5eb6c393b1604ee4c2494cd947c5eacd1e9f38bf34e8a166f16402d28ee",
+      "eval/fast_policy.py": "6e90ef357727c7b84cde22ab43400dca3ff32d2c0c6da28b76686512b5423d99",
+      "eval/contact_protocol.py": "176fcdb2d3195684833aea03eef1ae937b68947caa5034fbb331f6f4b3fe90d4"
+    },
+    "description": "Unified live foot-ground contact scoring for the nine-method benchmark."
+  },
+  "ablation-v1": {
+    "files": {
+      "eval/protocols/ablation_v1/wbt_rollout.py": "ea9304a4bb71902e827604f6a92730050ce1b3a859579ca3daded985e1907c39",
+      "eval/protocols/ablation_v1/metrics.py": "3dbed53d904c40f451ef15f708cd8d272bb62ed332e06532cdcadb7c79243ea7",
+      "eval/protocols/ablation_v1/fast_policy.py": "6e90ef357727c7b84cde22ab43400dca3ff32d2c0c6da28b76686512b5423d99"
+    },
+    "description": "Historical post-fix DDC ablation protocol; preserves the December multiseed selection and evaluation kernel."
+  }
+}

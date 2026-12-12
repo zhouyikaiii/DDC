@@ -1,8 +1,7 @@
 """Sustained single-leg success (== metrics.py `success_sustained`): hop_count==0 AND not fell AND not
 swing_touched. This is the keypoint-free tier check; the HuB 0.5 m 12-keypoint tracking gate that
 metrics.py folds into its FINAL `success` needs the keypoint trajectories and is applied there
-(compute_metrics), NOT here — for the gated, reported number use compute_metrics / an adapter's full-metric
-sub-command. (No method scored 0/90 Perfect is affected: a fall/hop already fails the tier before the gate.)
+(compute_metrics). Reported outcomes require the complete metrics path.
 Requires per-step fz_l, fz_r (foot contact normal force), base_z, tilt (rad) plus nominal_h, dt, mass, motion_id."""
 import os
 import sys
@@ -11,6 +10,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 HS = _ROOT
 sys.path.insert(0, os.path.join(HS, "eval"))
 import metrics as M
+from contact_protocol import foot_ground_fz
 
 def success_of(fz_l, fz_r, base_z, tilt, nominal_h, dt, mass, motion_id):
     fz_l = np.asarray(fz_l, float); fz_r = np.asarray(fz_r, float)
@@ -28,13 +28,5 @@ def success_of(fz_l, fz_r, base_z, tilt, nominal_h, dt, mass, motion_id):
             "hop_count": int(hop["hop_count"]), "fell": bool(fall["fell"]), "swing_touched": bool(swing["swing_touched"])}
 
 def foot_fz(model, data, foot_bid):
-    """mujoco: sum of foot-body normal contact forces (approx vertical GRF)."""
-    import mujoco
-    tot = 0.0; f = np.zeros(6)
-    for i in range(data.ncon):
-        con = data.contact[i]
-        b1 = model.geom_bodyid[con.geom1]; b2 = model.geom_bodyid[con.geom2]
-        if foot_bid == b1 or foot_bid == b2:
-            mujoco.mj_contactForce(model, data, i, f)
-            tot += abs(float(f[0]))
-    return tot
+    """Unified foot-descendant--world-plane normal GRF; self contacts are excluded."""
+    return foot_ground_fz(model, data, foot_bid)

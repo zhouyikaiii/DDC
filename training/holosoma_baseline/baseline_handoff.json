@@ -1,0 +1,84 @@
+{
+  "baseline": "polygon_w20",
+  "purpose": "Pinned polygon_w20 contract for the public data, training, and evaluation pipeline.",
+  "verified_source_commit": "d76effadc6e7654f7483e8c62b9e6fc5ff4aa44f",
+  "verified_source_tree": "0dc743a0571fb7c93d4c50cdbfe23063a2c201ee",
+  "source_equivalence": "In the source repository, all previously tracked files match the verified source tree; this handoff was its only added file. Public packaging transformations are recorded separately in baseline_source_manifest.json.",
+  "training": {
+    "launcher": "train_full.sh",
+    "entrypoint": "src/holosoma/holosoma/train_agent.py",
+    "experiment": "g1-29dof-wbt-fast-sac",
+    "logger": "wandb",
+    "video_enabled": false,
+    "environment_overrides": {
+      "CUDA_VISIBLE_DEVICES": "0,1",
+      "NUM_ENVS": "8192",
+      "BUFFER": "384",
+      "DATA": "<absolute path to motion/AMS/data_stratified_900/train>",
+      "TORCHRUN": "<absolute path to torchrun in the activated training environment>",
+      "SEED": "42",
+      "ITERS": "400000",
+      "CKPT": "",
+      "PROJECT": "balance_ablation",
+      "RUN_NAME": "polygon_w20"
+    },
+    "launch_notes": [
+      "Replace the DATA and TORCHRUN placeholders with the target machine paths; select two allocated GPUs.",
+      "Use the public launcher to supply the baseline overrides. The low-level historical launcher defaults to eight GPUs and 16384 environments; DATA must be supplied explicitly.",
+      "The original baseline seed is 42. The additional baseline runs use seeds 43 and 44, with distinct RUN_NAME values.",
+      "Keep CKPT empty for training from scratch. Use setsid nohup and a unique log file for a background training run.",
+      "W&B authentication is configured outside Git; no credentials are included."
+    ],
+    "world_size": 2,
+    "global_num_envs": 8192,
+    "num_envs_per_rank": 4096,
+    "rank_seed_rule": "base_seed + global_rank",
+    "target_iterations": 400000,
+    "save_start_step": 150000,
+    "save_interval": 2000,
+    "torch_deterministic": false,
+    "bitwise_reproducibility_guaranteed": false
+  },
+  "dataset": {
+    "name": "original data_stratified_900/train",
+    "original_training_dataset_included_in_git": false,
+    "npz_file_count": 720,
+    "manifest_sha256": "7002a6ed027d19decad94ae8ee1253e85c42779ef5d15b399b47487b36d3553b",
+    "manifest_algorithm": "Sort top-level *.npz paths by filename. Concatenate '<sha256 of file bytes>  <filename>\\n' for each file, using actual LF newlines and UTF-8 encoding; SHA256 the concatenated bytes.",
+    "adaptive_timestep_sampler": false,
+    "start_at_timestep_zero_prob": 1.0
+  },
+  "observations": {
+    "actor_dimension": 463,
+    "critic_dimension": 593,
+    "actor_com_relative_position_and_velocity": true,
+    "actor_xcom_use_velocity": true,
+    "critic_xcom_use_velocity": true,
+    "actor_and_critic_future_frames": 5,
+    "imu_ou_enabled": false
+  },
+  "reward_weights": {
+    "support_xcom_polygon_margin": -20.0,
+    "xcom_ttb": -15.0,
+    "stance_ankle_action_rate": -0.3,
+    "stance_knee_action_rate": -0.1,
+    "action_jerk": -0.1,
+    "action_rate_l2": -1.0,
+    "reference_support_contact_mismatch_penalty": -2.0,
+    "single_support_foot_slip_penalty": -1.0
+  },
+  "original_reference_checkpoint": {
+    "filename": "model_0262000.pt",
+    "checkpoint_file_included_in_git": false,
+    "step": 262000,
+    "sha256": "be6567206cc913e0df8832b3eb6b8b2272870f217f6146f62d78bbf85ed8f024",
+    "note": "The training target is 400000; the original released reference checkpoint is step 262000. Preserve the agreed evaluation and checkpoint-selection protocol."
+  },
+  "integration_notes": [
+    "Use the public training documentation for the installation procedure; setup scripts from the source repository are not distributed as installers."
+  ],
+  "integration_references": {
+    "training_dependencies": "src/holosoma/pyproject.toml",
+    "public_training_documentation": "../../docs/training.md"
+  }
+}

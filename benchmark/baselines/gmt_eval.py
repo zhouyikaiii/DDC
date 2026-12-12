@@ -5,6 +5,8 @@ Usage:
 """
 import os, sys, glob, re, json, time, pickle
 import numpy as np
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 os.environ.setdefault("MUJOCO_GL", "egl")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 REPO = os.environ["GMT_REPO"]; sys.path.insert(0, REPO); os.chdir(REPO)
@@ -30,6 +32,7 @@ if len(sys.argv) > 2 and sys.argv[1] in ("runs", "fullruns"):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_HS, "eval"))
 from success_metric import foot_fz as FZ, success_of
+from contact_protocol import mj_forward_preserving_integration
 import fulllog_native as FN
 
 PT = os.environ["GMT_WEIGHTS"]
@@ -38,7 +41,7 @@ os.makedirs(f"{REPO}/assets/pretrained_checkpoints", exist_ok=True)
 if not os.path.exists(f"{REPO}/assets/pretrained_checkpoints/pretrained.pt"):
     import shutil; shutil.copy(PT, f"{REPO}/assets/pretrained_checkpoints/pretrained.pt")
 
-# GMT 23-dof joint names (strip _joint suffix to align with my 29)
+# GMT 23-dof joint names (strip _joint suffix to align with the shared 29-DOF order)
 GMT_DOFS = ["left_hip_pitch","left_hip_roll","left_hip_yaw","left_knee","left_ankle_pitch","left_ankle_roll",
             "right_hip_pitch","right_hip_roll","right_hip_yaw","right_knee","right_ankle_pitch","right_ankle_roll",
             "waist_yaw","waist_roll","waist_pitch",
@@ -89,14 +92,18 @@ def run_motion(pkl_path, n_steps=None, flog=None):
             env.last_action = raw.copy()
             pd_target = np.clip(raw, -10., 10.) * env.action_scale + env.default_dof_pos
             env.proprio_history_buf.append(obs_prop)
+            # Policy has consumed the upstream state; now synchronize the same live control-boundary
+            # MjData once and read all metric/contact channels from that frame.
+            mj_forward_preserving_integration(m, d)
             hs.append(d.qpos.copy())
             fzl = FZ(m, d, _lf); fzr = FZ(m, d, _rf); fzs.append([fzl, fzr])
             if flog is not None:
-                _pc = FN.log_step(flog, m, d, _lf, _rf, ct, raw, 50.0, _pc, fz_l=fzl, fz_r=fzr)
+                _pc = FN.log_step(flog, m, d, _lf, _rf, ct, raw, 50.0, _pc,
+                                  fz_l=fzl, fz_r=fzr, sync=False)
         torque = (pd_target - dof_pos) * env.stiffness - dof_vel * env.damping
         torque = np.clip(torque, -env.torque_limits, env.torque_limits)
         d.ctrl = torque; mujoco.mj_step(m, d)
-        mujoco.mj_forward(m, d)  # sync xpos/contacts to the just-integrated qpos (mj_step leaves them one substep stale — same fix as G1Sim.pd_step); the next logged fz/foot_z then match qpos
+        mj_forward_preserving_integration(m, d)  # sync derived state without leaking metric-only solver warm-start changes
     return np.array(hs), m, nom_h, np.array(fzs)
 
 if sys.argv[1] == "sanity":
@@ -135,7 +142,7 @@ if sys.argv[1] == "run":
     of = f"{outdir}/{tag}__sh{shard}.json"
     if os.path.exists(of): print(f"[skip]{of}"); sys.exit(0)
     os.makedirs(outdir, exist_ok=True)
-    tmpd = f"/tmp/gmt_pkls_sh{shard}"; os.makedirs(tmpd, exist_ok=True)
+    tmpd = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/gmt_pkls_sh{shard}"; os.makedirs(tmpd, exist_ok=True)
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     my = mots[shard::nsh]; res = {}; t0 = time.time()
     for mid in my:
@@ -175,7 +182,7 @@ if sys.argv[1] == "run":
 if sys.argv[1] == "runs":  # unified metrics.py success metric
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
     os.environ["WBT_EVAL_MOTION_DIR"] = motion_dir; os.makedirs(outdir, exist_ok=True)
-    tmpd = f"/tmp/gmt_pkls_s{shard}"; os.makedirs(tmpd, exist_ok=True)
+    tmpd = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/gmt_pkls_s{shard}"; os.makedirs(tmpd, exist_ok=True)
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     myl = mots[shard::nsh]; res = {}
     for mid in myl:
@@ -189,7 +196,7 @@ if sys.argv[1] == "runs":  # unified metrics.py success metric
         mass = float(m.body_subtreemass[0]) if hasattr(m, "body_subtreemass") else float(np.sum(m.body_mass))
         res[mid] = success_of(fzs[:, 0], fzs[:, 1], base_z, tilt, 0.78, 0.02, mass, mid)
         os.remove(pkl)
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success={np.mean(sv):.1%}")
     sys.exit(0)
@@ -197,7 +204,7 @@ if sys.argv[1] == "runs":  # unified metrics.py success metric
 if sys.argv[1] == "fullruns":
     motion_dir, tag, shard, nsh, outdir = sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
     os.environ["WBT_EVAL_MOTION_DIR"] = motion_dir; os.makedirs(outdir, exist_ok=True)
-    tmpd = f"/tmp/gmt_pkls_f{shard}"; os.makedirs(tmpd, exist_ok=True)
+    tmpd = f"{os.environ.get('DDC_BASELINE_WORK', '/tmp')}/gmt_pkls_f{shard}"; os.makedirs(tmpd, exist_ok=True)
     mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     myl = mots[shard::nsh]; res = {}
     for mid in myl:
@@ -210,7 +217,7 @@ if sys.argv[1] == "fullruns":
             os.remove(pkl)
         except Exception as e:
             res[mid] = {"err": str(e)[:100]}
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot success={np.mean(sv):.1%}")
     sys.exit(0)

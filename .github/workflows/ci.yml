@@ -1,8 +1,4 @@
-name: smoke
-
-# Lightweight smoke test: installs the CPU deps, compiles every Python file, exports the actor ONNX and
-# checks it matches the numpy reference (fast_policy.py), and loads the deploy MuJoCo plant. It does NOT
-# download the 900-clip motion set (that lives on HuggingFace) or run the full benchmark.
+name: CPU validation
 
 on:
   push:
@@ -10,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  smoke:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,19 +17,36 @@ jobs:
       - name: Install CPU dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "numpy>=1.24" "mujoco>=3.2" "onnx>=1.14" "onnxruntime>=1.16"
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt onnx==1.22.0 onnxruntime==1.23.2
 
-      - name: Compile every tracked Python file
-        run: python -m py_compile $(git ls-files '*.py')
+      - name: Compile tracked Python files
+        run: |
+          python - <<'PYTHON'
+          import py_compile, subprocess
+          for path in subprocess.check_output(['git', 'ls-files', '*.py'], text=True).splitlines():
+              py_compile.compile(path, doraise=True)
+          PYTHON
 
-      - name: Export the actor ONNX and verify vs fast_policy.py
+      - name: Validate source, protocols, launchers and aggregation
+        run: |
+          python tools/verify_training_source.py
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          python eval/test_contact_protocol.py
+          python tools/train_baseline.py --gpus 0,1
+
+      - name: Check evaluation entry points
+        run: |
+          python tools/evaluate.py --help
+          python tools/select_checkpoint.py --help
+          python tools/run_baseline.py --help
+          python tools/prepare_baselines.py --help
+          python tools/aggregate_results.py --help
+
+      - name: Export actor and verify numerical agreement
+        run: python eval/export_onnx.py --out /tmp/ddc_actor.onnx
+
+      - name: Load the shared MuJoCo plant
         run: |
           cd eval
-          python export_onnx.py --out /tmp/actor.onnx
-
-      - name: Load the deploy MuJoCo plant (robot XML + meshes)
-        run: |
-          cd eval
-          WBT_EVAL_ROBOT_XML="$PWD/../robot/g1_29dof/g1_29dof.xml" \
-            python -c "import wbt_rollout as W; m = W._load_deploy_model(); print('deploy model nq =', m.nq); assert m.nq == 36"
+          python -c "import wbt_rollout as W; m = W._load_deploy_model(); assert m.nq == 36; print('G1 model loaded')"

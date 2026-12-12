@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "protocol": "benchmark-v1",
+  "condition": "clean",
+  "evaluation_seed": 0,
+  "K": 1,
+  "methods": {
+    "protomotions": {
+      "adapter": "proto_eval.py",
+      "python_profile": "shared",
+      "plant": "shared",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "protomotions/unified_pipeline.onnx",
+          "sha256": "a59baa3e04a951e5cf0b4cc68f24ebaafa9272714226618b99a5017dfc805b4c",
+          "size_bytes": 22606590,
+          "download_url": "https://media.githubusercontent.com/media/NVlabs/ProtoMotions/b30eae3c7258292f3e5a7b60ecd8c9d3317e3ed3/data/pretrained_models/motion_tracker/g1-bones-deploy/compiled_models/unified_pipeline.onnx",
+          "source_revision": "b30eae3c7258292f3e5a7b60ecd8c9d3317e3ed3"
+        }
+      ],
+      "model_source": "https://github.com/NVlabs/ProtoMotions"
+    },
+    "mosaic": {
+      "adapter": "mosaic_eval.py",
+      "python_profile": "shared",
+      "plant": "shared",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "mosaic/gmt.onnx",
+          "sha256": "d6e124126a1b3e4fd3cc75e820fc0a4e170aa66ab297290fa1a3f1495fa07f3d",
+          "size_bytes": 10020730,
+          "download_url": "https://huggingface.co/BAAI-Humanoid/MOSAIC_Model/resolve/2ab795d7420cf339bb803bfb145c18faf8137cb8/gmt.onnx",
+          "source_revision": "2ab795d7420cf339bb803bfb145c18faf8137cb8"
+        }
+      ],
+      "model_source": "https://huggingface.co/BAAI-Humanoid/MOSAIC_Model"
+    },
+    "sonic": {
+      "adapter": "sonic_eval.py",
+      "python_profile": "shared",
+      "plant": "shared",
+      "weights": [
+        {
+          "name": "encoder",
+          "path": "sonic/model_encoder.onnx",
+          "sha256": "013ab0287236aa2721e13f1e936d699db982302d0de0bfcdae76d5c3245362d3",
+          "size_bytes": 50100513,
+          "download_url": "https://huggingface.co/nvidia/GEAR-SONIC/resolve/6733128a3d8a523b1418b06bca3cdf61c8b0987f/model_encoder.onnx",
+          "source_revision": "6733128a3d8a523b1418b06bca3cdf61c8b0987f"
+        },
+        {
+          "name": "decoder",
+          "path": "sonic/model_decoder.onnx",
+          "sha256": "c7241a123eaa36b5d64bad19540efde93cac1ad443bd4572fd12ca99898118ed",
+          "size_bytes": 40900688,
+          "download_url": "https://huggingface.co/nvidia/GEAR-SONIC/resolve/6733128a3d8a523b1418b06bca3cdf61c8b0987f/model_decoder.onnx",
+          "source_revision": "6733128a3d8a523b1418b06bca3cdf61c8b0987f"
+        }
+      ],
+      "model_source": "https://huggingface.co/nvidia/GEAR-SONIC"
+    },
+    "twist": {
+      "adapter": "twist_eval.py",
+      "python_profile": "gmt",
+      "plant": "native",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "twist/twist_general_motion_tracker.pt",
+          "sha256": "0ec24c54c1e1502f5c7bd27efb39ecc0630c06b5c01dc640a6d493d672fc515c",
+          "size_bytes": 4431430,
+          "download_url": "https://raw.githubusercontent.com/YanjieZe/TWIST/42d8c134739eee51f28d7cc0ff72a86728afb8dc/assets/twist_general_motion_tracker.pt"
+        }
+      ],
+      "upstream": {
+        "url": "https://github.com/YanjieZe/TWIST.git",
+        "commit": "42d8c134739eee51f28d7cc0ff72a86728afb8dc"
+      }
+    },
+    "gmt": {
+      "adapter": "gmt_eval.py",
+      "python_profile": "gmt",
+      "plant": "native",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "gmt/pretrained.pt",
+          "sha256": "bf965da77571a5bb0dbb291b349b387a258c1b34cb86173cc7502f9ec2015755",
+          "size_bytes": 8291216,
+          "download_url": "https://raw.githubusercontent.com/zixuan417/humanoid-general-motion-tracking/2a590de25a1eb08e47491977a738549c22f16e1f/assets/pretrained_checkpoints/pretrained.pt"
+        }
+      ],
+      "upstream": {
+        "url": "https://github.com/zixuan417/humanoid-general-motion-tracking.git",
+        "commit": "2a590de25a1eb08e47491977a738549c22f16e1f"
+      }
+    },
+    "omnixtreme": {
+      "adapter": "omni_eval.py",
+      "python_profile": "omnixtreme",
+      "plant": "native",
+      "weights": [
+        {
+          "name": "base_policy",
+          "path": "omnixtreme/base_policy_trt.onnx",
+          "sha256": "b050772c0b49c813f457cdf21bb3e4f23a027e2e22c5279ab23423ea264007e2",
+          "size_bytes": 101872427,
+          "download_url": "https://raw.githubusercontent.com/Perkins729/OmniXtreme/6f2716d1b1d1132d513d86beb2193f5b18f11fcd/policy/base_policy_trt.onnx"
+        },
+        {
+          "name": "residual_policy",
+          "path": "omnixtreme/residual_policy.onnx",
+          "sha256": "6174205a430b84ec51d3f15e014907504a9ad0c38575535a509bc771ebbc1d85",
+          "size_bytes": 3555934,
+          "download_url": "https://raw.githubusercontent.com/Perkins729/OmniXtreme/6f2716d1b1d1132d513d86beb2193f5b18f11fcd/policy/residual_policy.onnx"
+        },
+        {
+          "name": "forward_kinematics",
+          "path": "omnixtreme/fk_trt.onnx",
+          "sha256": "16c1c04d431a15964db422180039c2d0fb688eeb246d0bdbc041de9a25d756ef",
+          "size_bytes": 40618,
+          "download_url": "https://raw.githubusercontent.com/Perkins729/OmniXtreme/6f2716d1b1d1132d513d86beb2193f5b18f11fcd/policy/fk_trt.onnx"
+        }
+      ],
+      "upstream": {
+        "url": "https://github.com/Perkins729/OmniXtreme.git",
+        "commit": "6f2716d1b1d1132d513d86beb2193f5b18f11fcd"
+      },
+      "rngs": [
+        "python",
+        "numpy",
+        "torch",
+        "flow_initial_noise"
+      ]
+    },
+    "humanoid_gpt": {
+      "adapter": "hgpt_eval.py",
+      "python_profile": "hgpt",
+      "plant": "native",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "humanoid_gpt/pns_wo_priv216_trans.onnx",
+          "sha256": "82313c76869ca796395abf80ee4288cced424d25087e74e32f9ec739ff59c853",
+          "size_bytes": 42977083,
+          "download_url": "https://raw.githubusercontent.com/GalaxyGeneralRobotics/Humanoid-GPT/d5a8a5f4809760cafed6a75b97494ecf4b650408/storage/ckpts/pns_wo_priv216_trans.onnx"
+        }
+      ],
+      "upstream": {
+        "url": "https://github.com/GalaxyGeneralRobotics/Humanoid-GPT.git",
+        "commit": "d5a8a5f4809760cafed6a75b97494ecf4b650408"
+      },
+      "history_len": 16,
+      "input_shape": [
+        "batch",
+        16,
+        136
+      ],
+      "wrapper": "G1TrackTransformerInferFn"
+    },
+    "holomotion": {
+      "adapter": "holo_eval.py",
+      "python_profile": "shared",
+      "plant": "shared",
+      "weights": [
+        {
+          "name": "policy",
+          "path": "holomotion/HoloMotion_motion_tracking_model_v1.4.0/exported/model_14000.onnx",
+          "sha256": "859174937272747e762075db482e2b8d05d40dacb3a09884fc9d7d42086bbffe",
+          "size_bytes": 1640343685,
+          "download_url": "https://huggingface.co/HorizonRobotics/HoloMotion_models/resolve/90ac7beed2977b37ad1068b2bb7174da89bbff58/HoloMotion_motion_tracking_model_v1.4.0/exported/model_14000.onnx",
+          "source_revision": "90ac7beed2977b37ad1068b2bb7174da89bbff58"
+        }
+      ],
+      "upstream": {
+        "url": "https://github.com/HorizonRobotics/HoloMotion.git",
+        "commit": "71ab7e976de23aa9bb351030dd61b05426d3443c"
+      },
+      "model_source": "https://huggingface.co/HorizonRobotics/HoloMotion_models"
+    }
+  },
+  "shared_assets": {
+    "robot/g1_29dof/g1_29dof.xml": "30095c9b812e74e417a7195993b9e1823ff891151141f2dbf411f417b1dab42a",
+    "benchmark/baselines/robot_meta.onnx": "7c8e579480cbea0c9509a1300aa6a74061956cf61643bd4ad4e1cec45834b37e"
+  },
+  "dataset": {
+    "manifest_sha256": "dfa45de3f0e79e283307dc27dfc45aa35e7600566bb537d47e6e226a6f03c2ad",
+    "checksums_sha256": "34b58f3dc9815836268e0633cd23c3801c213c93f3ab549f3ea9d7a08af39854"
+  }
+}

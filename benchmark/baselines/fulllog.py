@@ -1,4 +1,4 @@
-"""Shared: for my-harness baseline (using W.G1Sim), record full per-frame state -> M.compute_metrics full metrics.
+"""Shared: for a shared-plant baseline (using W.G1Sim), record full per-frame state -> M.compute_metrics full metrics.
 com_rel_obs zeroed (baseline does not compute it) -> only take metrics not depending on it (xcom/jerk/track/hop/fall/ttb)."""
 import os, numpy as np, metrics as M
 MK = ["success", "success_sustained", "track_fail", "fell", "hop_count", "swing_touched", "time_to_fall",
@@ -12,8 +12,16 @@ def new_log():
     return {k: [] for k in _KEYS}
 
 def log_step(log, sim, t, action, tilt, fell, HZ):
+    sim.sync_metric_frame()
+    if "_contact_protocol" not in log:
+        log["_contact_protocol"] = sim.contact_protocol_description()
     lp, lv, lz = sim.foot_state(sim.lfoot); rp, rv, rz = sim.foot_state(sim.rfoot)
-    com, comv = sim.com_state()
+    # Metric-side CoM must be the true mass-weighted per-body CoM (xipos),
+    # identical to DDC, the native harnesses and HoloMotion.  ``com_state`` is
+    # the link-origin proxy retained only inside the DDC policy observation;
+    # using it here would silently mix metric definitions across methods.
+    com = sim.com_true()
+    comv = (com - log["com"][-1]) * HZ if log["com"] else np.zeros(3)
     log["t"].append(t / HZ); log["base_pos"].append(sim.data.qpos[0:3].copy())
     log["base_quat"].append(sim.base_quat_xyzw()); log["base_angvel"].append(sim.base_ang_vel_base())
     log["base_linvel"].append(sim.data.qvel[0:3].copy()); log["qvel"].append(sim.dof_vel())
@@ -26,10 +34,14 @@ def log_step(log, sim, t, action, tilt, fell, HZ):
     log["qpos"].append(sim.data.qpos.copy())                        # full qpos(36) for pose reconstruction in rendering
 
 def finalize(log, mid, nom_h, mass, HZ):
-    ol = {k: np.array(v) for k, v in log.items()}
+    protocol = log.get("_contact_protocol")
+    ol = {k: np.array(v) for k, v in log.items() if not k.startswith("_")}
     ol["motion_id"] = mid; ol["nominal_h"] = float(nom_h); ol["dt"] = 1.0 / HZ; ol["body_mass_total"] = float(mass)
+    if protocol is not None: ol["contact_protocol"] = protocol
     _dp = os.environ.get("WBT_DUMP_FLOG")            # for video: dump raw full-frame log (incl qpos/com/com_vel/foot)
     if _dp:
         import pickle; pickle.dump(ol, open(_dp, "wb"))
     m = M.compute_metrics(ol)
-    return {k: float(m.get(k, 0)) for k in MK}
+    from result_io import capture_metrics
+    capture_metrics(mid, m)
+    return m

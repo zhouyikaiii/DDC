@@ -1,8 +1,10 @@
 """TWIST (twist_general_motion_tracker.pt, TorchScript) single-leg-balance evaluation.
-obs=1155=obs_full(105=mimic31+proprio74)+history10x105. 23-action/25-dof model. Usage as before:
+obs=1155=obs_full(105=mimic31+proprio74)+history10x105. 23-action/25-dof model. Legacy diagnostic interface:
   python twist_eval.py sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>"""
 import os, sys, json, glob, re, time
 import numpy as np, torch, mujoco
+FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
+                            "random_action_delay": False, "seed": 0}
 torch.set_num_threads(1)
 os.environ.setdefault("MUJOCO_GL", "egl")
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
@@ -17,6 +19,7 @@ if len(sys.argv) > 2 and sys.argv[1] in ("runs", "fullruns"):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HS, "eval"))
 from success_metric import foot_fz as FZ, success_of
+from contact_protocol import mj_forward_preserving_integration
 import fulllog_native as FN
 
 # 25-dof model order; 23-body = exclude wrist_roll [19,24]
@@ -141,14 +144,17 @@ def rollout(npz, flog=None):
         pdt25 = np.zeros(25)
         for i, bi in enumerate(BODY_IDS): pdt25[bi] = pdt_body[i]
         hist.append(obs_full)
-        for _ in range(20):
-            tau = (pdt25 - d.qpos[7:])*KP - d.qvel[6:]*KD
-            tau = np.clip(tau, -TLIM, TLIM); d.ctrl[:] = tau; mujoco.mj_step(m, d)
-        mujoco.mj_forward(m, d)  # sync xpos/contacts to the just-integrated qpos (mj_step leaves derived qtys one substep stale — same fix as G1Sim.pd_step)
+        # Unified metric sample: live pre-actuation control boundary, synchronized only after the
+        # policy/history update so inference semantics stay unchanged.
+        mj_forward_preserving_integration(m, d)
         fzl = FZ(m, d, lf); fzr = FZ(m, d, rf)
         hs.append(np.concatenate([d.qpos[:7], [float(d.xpos[lf, 2]), float(d.xpos[rf, 2]), fzl, fzr]]))
         if flog is not None:
-            _pc = FN.log_step(flog, m, d, lf, rf, ts, raw, 50.0, _pc, fz_l=fzl, fz_r=fzr)
+            _pc = FN.log_step(flog, m, d, lf, rf, ts, raw, 50.0, _pc, sync=False)
+        for _ in range(20):
+            tau = (pdt25 - d.qpos[7:])*KP - d.qvel[6:]*KD
+            tau = np.clip(tau, -TLIM, TLIM); d.ctrl[:] = tau; mujoco.mj_step(m, d)
+        mj_forward_preserving_integration(m, d)  # keep next observation synchronized without altering integration state
     return np.array(hs), ref, m
 
 def tilt_of(qw):
@@ -215,7 +221,7 @@ if sys.argv[1] in ("runs", "fullruns"):
         base_z = hs[:, 2]; tilt = np.array([tilt_of(q[3:7]) for q in hs]); nom = float(ref["root_pos"][0, 2])
         mass = float(np.sum(m.body_mass))
         res[mid] = success_of(hs[:, 9], hs[:, 10], base_z, tilt, nom, 0.02, mass, mid)
-    json.dump({"tag": tag, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
+    json.dump({"tag": tag, **FROZEN_PROTOCOL_METADATA, "per_motion": res}, open(f"{outdir}/{tag}__sh{shard}.json", "w"))
     sv = [v["success"] for v in res.values() if "success" in v]
     print(f"[done]{tag} {len(sv)}mot metrics.py_success={np.mean(sv):.1%}")
     sys.exit(0)

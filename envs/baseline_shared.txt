@@ -1,0 +1,15 @@
+# Native baseline environment: Python 3.10.20.
+# Reproduces the dependency versions recorded with benchmark-v1.
+easydict==1.13
+loguru==0.7.3
+matplotlib==3.10.9
+mujoco==3.10.0
+numpy==1.26.4
+onnx==1.22.0
+onnxruntime==1.23.2
+PyYAML==6.0.3
+scipy==1.15.3
+torch==2.12.1
+tqdm==4.68.3
+trimesh==4.12.2
+warp-lang==1.10.0

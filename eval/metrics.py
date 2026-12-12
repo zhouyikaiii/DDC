@@ -426,4 +426,8 @@ def compute_metrics(log: dict, f_thresh_frac: float = 0.05) -> dict:
     m["track_fail"] = bool(m["track_Epos"] > TRACK_FAIL_THRESH_MM)
     # HuB-aligned success = sustained single-leg AND tracking within 0.5 m
     m["success"] = bool(m["success_sustained"] and not m["track_fail"])
+    if "contact_protocol" in log:
+        from contact_protocol import contact_trace_sha256
+        m["contact_protocol"] = log["contact_protocol"]
+        m["contact_trace_sha256"] = contact_trace_sha256(fz_l, fz_r)
     return m

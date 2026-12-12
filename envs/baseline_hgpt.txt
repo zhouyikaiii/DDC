@@ -1,0 +1,20 @@
+# Native baseline environment: Python 3.12.13.
+# Reproduces the dependency versions recorded with benchmark-v1.
+ImageIO==2.37.4
+jax==0.8.0
+jax_dataclasses==1.6.3
+jaxlib==0.8.0
+jaxlie==1.5.0
+mujoco==3.3.7
+mujoco-mjx==3.3.7
+numpy==2.3.4
+onnxruntime==1.23.2
+PyYAML==6.0.3
+scipy==1.18.0
+tqdm==4.69.0
+trimesh==4.12.2
+flax==0.12.0
+ml_collections==1.1.0
+tyro==1.0.15
+opencv-python-headless==5.0.0.93
+warp-lang==1.9.0

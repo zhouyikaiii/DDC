@@ -1,0 +1,24 @@
+# Baseline compatibility constraints. Use after installing IsaacSim, as documented.
+# Main versions follow the recorded training environment. Exact simulator metadata
+# pins below prevent unrelated upgrades; typing-extensions has one explicit
+# exception described in docs/training.md and train_environment_check.py.
+torch==2.7.0
+torchvision==0.22.0
+torchaudio==2.7.0
+numpy==1.26.0
+scipy==1.15.3
+numba==0.59.1
+wandb==0.22.0
+warp-lang==1.10.0
+tyro==1.0.14
+pydantic==2.11.10
+tensordict==0.13.0
+gymnasium==1.2.0
+setuptools==80.10.2
+flatdict==4.1.0
+opencv-python==4.11.0.86
+opencv-python-headless==4.11.0.86
+packaging==23.0
+click==8.1.7
+psutil==5.9.8
+typing-extensions==4.15.0
