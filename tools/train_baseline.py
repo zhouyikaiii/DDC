@@ -34,7 +34,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--seed", type=int, choices=(42, 43, 44), default=42)
     result.add_argument("--run-name", help="Defaults to polygon_w20, or polygon_w20_seed43/44")
     result.add_argument("--project", help="W&B project; defaults to the baseline configuration")
-    result.add_argument("--execute", action="store_true", help="After source/data verification, actually start training")
+    result.add_argument("--execute", action="store_true", help="Verify source/data and start training")
     return result
 
 
@@ -90,10 +90,6 @@ def make_plan(args: argparse.Namespace, repo_root: Path = ROOT) -> dict:
             "env", *(part for key in UNSET_ENV_KEYS for part in ("-u", key)),
             *(f"{key}={value}" for key, value in overrides.items()), *command,
         ]),
-        "training_started": False,
-        "validation": "Source and train720 hashes are checked before execution.",
-        "environment_status": "Dry-run does not check simulator installation or GPU availability.",
-        "license_note": "Executing the launcher sets OMNI_KIT_ACCEPT_EULA=1; see docs/training.md for NVIDIA license requirements.",
     }
 
 

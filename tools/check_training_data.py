@@ -67,8 +67,7 @@ def validate_training_data(
     if manifest_sha != expected["manifest_sha256"]:
         raise ValueError(
             "Training dataset does not match baseline_handoff.json: "
-            f"expected manifest SHA256 {expected['manifest_sha256']}, found {manifest_sha}. "
-            "No files were modified and training must not proceed."
+            f"expected manifest SHA256 {expected['manifest_sha256']}, found {manifest_sha}."
         )
 
     # NumPy is the only non-standard dependency; no training modules are imported.

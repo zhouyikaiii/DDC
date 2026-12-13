@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check training package metadata and import resolution without starting Isaac."""
+"""Check training dependency versions and package import paths."""
 from __future__ import annotations
 
 import importlib.metadata as metadata
@@ -55,7 +55,6 @@ def main() -> int:
         "status": "fail" if errors else ("pass_with_documented_metadata_exception" if exceptions else "pass"),
         "python": sys.version.split()[0], "versions": versions,
         "documented_metadata_exceptions": exceptions, "errors": errors,
-        "scope": "Package metadata and source resolution only; no simulator/GPU initialization or training",
     }
     print(json.dumps(result, indent=2))
     return 1 if errors else 0

@@ -3,8 +3,7 @@
 The 900 G1 motion clips are hosted on
 [Hugging Face](https://huggingface.co/datasets/zhouyikai/DDC-single-leg-balance).
 Git contains the fixed split metadata and SHA256 checksums. Each NPZ has 249
-frames at 50 Hz and 29 joint coordinates; these files are the training and
-evaluation inputs, so no FBX or SMPL conversion is required.
+frames at 50 Hz and 29 joint coordinates, ready for training and evaluation.
 
 From the repository root:
 
@@ -27,9 +26,8 @@ with missing, extra or modified motions fail validation.
 | val | 90 | 10 | Checkpoint selection |
 | test | 90 | 10 | Final evaluation |
 
-Use `data_stratified_900/manifest.csv` for class and split membership. Classes
-are never reconstructed from rounded pose metadata. The training launcher
-also checks NPZ array shapes, frame rate, support fields and finite values;
+Use `data_stratified_900/manifest.csv` for class and split membership. The training
+launcher also checks NPZ array shapes, frame rate, support fields and finite values;
 see the [training guide](../docs/training.md).
 
 The motions are derived from the AMS synthetic balance dataset and distributed

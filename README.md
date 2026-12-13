@@ -48,11 +48,11 @@ CPU evaluation use separate environments.
 | Evaluate a released baseline policy | `tools/run_baseline.py` | [Baselines](docs/baselines.md) |
 | Generate tables, failure grid and pooled counts | `tools/aggregate_results.py` | [Result files](#result-files) |
 
-The training implementation is included, pinned to verified source commit
+The training implementation is pinned to source commit
 `3c7c182f71780498528d4826d5fccf2580fdb1d5`. The reproduction configuration is
 **train720, two GPUs, 8192 global environments, buffer384, 400000 iterations**.
-The launcher supplies these settings explicitly. Source provenance and exact
-file hashes are in `training/baseline_source_manifest.json`.
+Source versions and file hashes are recorded in
+`training/baseline_source_manifest.json`.
 
 ## Evaluate the released DDC checkpoint
 
@@ -76,24 +76,18 @@ python tools/evaluate.py --pt policy/model_0262000.pt \
   --save-traces --out results/benchmark/ddc
 ```
 
-The included checkpoint contains the actor and observation normalizer. No Isaac
-installation, training run, ONNX export or W&B account is required for DDC
-MuJoCo evaluation. `--data-root` supports an existing dataset elsewhere. Workers
-use one numerical-library thread each, with CPU and memory limits to leave
-headroom for other applications.
+The checkpoint contains the actor and observation normalizer and runs on CPU.
+Use `--data-root` for an existing dataset and `--workers` to set parallelism.
 
 ## Train and select a checkpoint
 
-First follow the isolated simulator installation in [docs/training.md](docs/training.md).
-The repository includes the full training package and static robot resources.
-The installation guide lists simulator versions, dependency constraints and
-environment checks.
+Install the training environment using [docs/training.md](docs/training.md).
 
 ```bash
 python tools/verify_training_source.py
 python tools/check_training_data.py data/data_stratified_900/train
 
-# Print the full command and configuration; this does not start training.
+# Preview the training command and configuration.
 python tools/train_baseline.py --gpus 0,1 --data "$PWD/data/data_stratified_900/train"
 # Add --execute to start training in the configured training environment.
 ```
@@ -107,28 +101,26 @@ python tools/select_checkpoint.py \
   --out results/selection/seed42 --dry-run
 ```
 
-Remove `--dry-run` to run the validation sweep. The selection procedure checks
-for the complete checkpoint grid, evaluates val90 with K3, refines neighbors,
-and reranks the top candidates with K10. Ties choose the earlier iteration.
-`selection.json` records the chosen checkpoint and every stage. Test motions
-never enter selection. See the [evaluation guide](docs/evaluation.md) for the
-exact intervals and commands to evaluate the selected checkpoint.
+Remove `--dry-run` to run the validation sweep. Selection uses val90 with K3,
+neighbor refinement and K10 reranking; ties choose the earlier iteration.
+`selection.json` records the selected checkpoint and rankings. See the
+[evaluation guide](docs/evaluation.md) for the candidate intervals and test commands.
 
 ## Evaluation protocols
 
 | Protocol | Purpose | Contact measurement |
 | --- | --- | --- |
-| `benchmark-v1` | Current DDC + eight-baseline benchmark | Live foot-to-ground forces, self-contacts excluded, simulator integration state preserved |
-| `ablation-v1` | Original DDC ablations and their additional training seeds | Preserved historical ablation kernel and contact timing |
+| `benchmark-v1` | DDC + eight-baseline benchmark | Live foot-to-ground forces, self-contacts excluded, simulator integration state preserved |
+| `ablation-v1` | DDC ablation experiments | All contacts involving foot bodies, including self-contacts |
 
 Each raw record identifies its protocol. The numerical kernels and their hashes
 are recorded in `eval/protocols.json`. Summaries reject mixed protocols.
 
-For both protocols, `clean` disables observation noise and delay. `noisy` uses
-joint-velocity noise ±0.20 rad/s, the original IMU OU/white-noise model, and
-`dof_vel_delay=1`, meaning **one 0.5 ms physics step**. It is not a 20 ms control
-frame. No random action delay is added. Clean uses seed 0 (K1); noisy uses seeds
-0–9 (K10). These evaluation seeds are separate from the training seed.
+Both protocols support `clean` (K1, seed 0) and `noisy` (K10, seeds 0–9).
+Noisy evaluation uses joint-velocity noise ±0.20 rad/s, IMU OU/white noise,
+and **one 0.5 ms physics-step** joint-velocity delay. See the
+[protocol details](docs/evaluation.md#evaluation-protocols) for contact sampling
+and observation settings.
 
 Outcome tiers are computed from true physical state:
 
@@ -137,10 +129,8 @@ Outcome tiers are computed from true physical state:
 - **Marginal:** `not success and not fell`.
 
 Within Marginal, touchdown means `swing_touched`, hop means `hop_count > 0`, and
-both means the two events occurred in the same rollout. They need not occur in
-the same frame. Continuous metrics include MoS, xCoM-out, tracking, slippage,
-jerk and time to fall. Class labels come directly from the fixed split manifest,
-not from rebinned or rounded pose metadata.
+both means the two events occurred in the same rollout. Continuous metrics
+include MoS, xCoM-out, tracking, slippage, jerk and time to fall.
 
 ## Evaluate the eight general motion policies
 
@@ -160,22 +150,18 @@ python tools/run_baseline.py --method humanoid_gpt \
 
 Use the appropriate interpreter for each method as documented in the
 [baseline guide](docs/baselines.md). Models are stored under `models/` and
-upstream checkouts under `external/baselines/`; neither is committed. Weights
-and upstream revisions are fixed in `configs/baselines.json`.
+upstream checkouts under `external/baselines/`. Weights and upstream revisions
+are fixed in `configs/baselines.json`.
 
-Humanoid-GPT uses `pns_wo_priv216_trans.onnx`, `G1TrackTransformerInferFn`,
-16-frame history and a history reset for every motion. OmniXtreme fixes Python,
-NumPy, PyTorch and flow initial noise to seed 0 before every motion. Repeat it
-in a separate output root to verify identical per-motion metrics.
+Humanoid-GPT uses the Transformer checkpoint with 16-frame history. OmniXtreme
+uses seed 0 for Python, NumPy, PyTorch and flow initial noise. Model-specific
+settings and commands are in the [baseline guide](docs/baselines.md).
 
 ## Result files
 
-Evaluation writes one JSON per motion and evaluation seed, with the complete
-metric set and identities for the model, motion, class, protocol, code and
-runtime. DDC can also save rollout traces. Existing results are reused only
-when their identities and contents pass validation; errors are not counted as
-falls. Keep different checkpoints, conditions and training seeds in separate
-output directories.
+Evaluation writes one JSON per motion and evaluation seed, including metrics,
+class labels, model/data/code hashes and runtime versions. Keep different
+checkpoints, conditions and training seeds in separate output directories.
 
 Once all nine clean test evaluations have completed:
 
@@ -196,12 +182,11 @@ The report contains:
 - `pooled_both.json`: exact numerator, denominator and pooled percentage.
 - `summary.json`, `provenance.json` and `REPORT.md`.
 
-All values come from those same raw records. The aggregator checks complete
-90-motion coverage, class membership, hashes, finite metrics, unique motion/seed
-pairs, and P+M+F totals. It asserts that the Figure 3 failure sum equals the eight
-baseline rows' failure total. The both percentage pools policy-motion rollouts;
-it does not average percentages across methods. Partial smoke runs require
-`--allow-partial` and do not produce the full benchmark grid or pooled fraction.
+The aggregator requires all 90 motions per method and evaluation seed. It checks
+that the Figure 3 failure sum equals the eight baseline rows' failure total.
+The both percentage is pooled over baseline policy-motion rollouts.
+Use `--allow-partial` for smoke results; the full benchmark grid and pooled
+fraction require the complete nine-method result set.
 
 ## Repository structure
 
@@ -219,9 +204,7 @@ tools/        data, training, selection, evaluation and aggregation entry points
 tests/        source, launch, protocol, adapter and report checks
 ```
 
-Generated runs, external models, logs and environment caches are excluded from
-Git. [DEPLOYMENT.md](DEPLOYMENT.md) records the separate historical real-robot
-stack; hardware deployment is outside the data-to-training-to-evaluation setup.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for ONNX actor export.
 
 ## Licensing and attribution
 

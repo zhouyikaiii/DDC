@@ -1,4 +1,4 @@
-"""Pinned downloads never publish corrupt bytes as usable model files."""
+"""Model download integrity and atomic output tests."""
 import hashlib
 from pathlib import Path
 import sys

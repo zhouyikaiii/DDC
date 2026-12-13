@@ -1,4 +1,4 @@
-"""An export mismatch must fail instead of allowing a successful CI result."""
+"""Actor export shape, finiteness and numerical agreement tests."""
 import importlib.util
 from pathlib import Path
 import unittest

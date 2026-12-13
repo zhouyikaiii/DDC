@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verification of the pinned polygon_w20 training source package.
-
-This checks the handoff commit identity and complete Git tree, then hashes the
-vendored release files and their declared packaging changes. It never imports
-the training framework or starts it.
-"""
+"""Verify the pinned source commit, Git tree and packaged-file hashes offline."""
 from __future__ import annotations
 
 import argparse
@@ -145,7 +140,7 @@ def _check_extra_files(root: Path, expected: set[str]) -> int:
 
 
 def verify_source(repo_root: Path) -> dict:
-    """Return a PASS record, or raise ValueError/OSError; no network or imports."""
+    """Return source identity and file counts, or raise ValueError/OSError."""
     repo_root = Path(repo_root).resolve()
     manifest_path = repo_root / MANIFEST_PATH
     data = manifest_path.read_bytes()
@@ -185,9 +180,7 @@ def verify_source(repo_root: Path) -> dict:
         raise ValueError("Handoff source identity differs")
     return {"status": "pass", "source_commit": SOURCE_COMMIT, "source_tree": SOURCE_TREE,
             "manifest_sha256": MANIFEST_SHA256, "handoff_sha256": manifest["release_handoff_sha256"],
-            **counts, "ignored_generated_directories": ignored,
-            "verification_scope": "Pinned commit/tree and every vendored file; excluded payloads are not required locally",
-            "training_started": False}
+            **counts, "ignored_generated_directories": ignored}
 
 
 def main() -> int:
@@ -207,7 +200,7 @@ def main() -> int:
         print(json.dumps(result, indent=2))
     else:
         print(f"PASS: {result['included_files']} files, {result['included_bytes']} bytes; "
-              f"source {SOURCE_COMMIT}; no training started.")
+              f"source {SOURCE_COMMIT}")
     return 0
 
 

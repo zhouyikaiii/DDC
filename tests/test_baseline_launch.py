@@ -1,4 +1,4 @@
-"""Guard costly launch mistakes without starting any training process."""
+"""Training launcher and dataset validation tests."""
 import contextlib
 import hashlib
 import io

@@ -10,10 +10,6 @@ retain their original bytes. The package removes machine-specific launcher
 paths and consolidates documentation. Source and release hashes, modifications
 and excluded files are recorded in training/baseline_source_manifest.json.
 
-The tools/ directory provides source verification, data validation and a
-launcher for the baseline configuration. See docs/training.md for installation
-and training commands.
-
 The training dataset is distributed separately under data/LICENSE and
 data/NOTICE. Example motion datasets from the source repository are excluded
 from the training package.
