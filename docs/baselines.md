@@ -56,9 +56,8 @@ ProtoMotions, MOSAIC, and SONIC require only their model files. Use ProtoMotions
 different observation dimensions. HoloMotion uses its v1.4.0 motion tracker, with
 KV cache initialized per motion and updated between steps.
 
-Humanoid-GPT requires `pns_wo_priv216_trans.onnx`, SHA256
-`82313c76869ca796395abf80ee4288cced424d25087e74e32f9ec739ff59c853`.
-Its input is `[batch,16,136]`, using `G1TrackTransformerInferFn`.
+Humanoid-GPT requires `pns_wo_priv216_trans.onnx` with input `[batch,16,136]`,
+using `G1TrackTransformerInferFn`.
 
 The preparation tool downloads models into `models/` and checks out source
 repositories under `external/baselines/`, with size and SHA256 verification.
@@ -72,7 +71,8 @@ python tools/prepare_baselines.py --download --methods protomotions humanoid_gpt
 python tools/prepare_baselines.py
 ```
 
-`--model-root`, `--upstream-root`, and `--upstream` support other storage layouts.
+Both tools accept `--model-root` and `--upstream-root` for other storage layouts.
+`tools/run_baseline.py` also accepts `--upstream` for a single upstream checkout.
 Upstream checkouts must have the pinned commit and no tracked modifications.
 
 ## Sanity run and complete split
@@ -92,7 +92,7 @@ Omit `--motion` to evaluate all 90 motions:
 
 ```bash
 python tools/run_baseline.py --method humanoid_gpt \
-  --python /path/to/ddc-baseline-hgpt/bin/python --out results/baselines
+  --python /path/to/ddc-baseline-hgpt/bin/python --out results/benchmark/baselines
 ```
 
 Results are written to
@@ -139,8 +139,8 @@ reseeded to zero before every motion. Flow initial noise is sampled with that se
 ## Aggregation and contacts
 
 ```bash
-python tools/aggregate_results.py --input results/baselines \
-  --out results/baseline-tables --split test --condition clean --protocol benchmark-v1 \
+python tools/aggregate_results.py --input results/benchmark/baselines \
+  --out results/benchmark/baseline-tables --split test --condition clean --protocol benchmark-v1 \
   --methods protomotions,mosaic,sonic,twist,gmt,omnixtreme,humanoid_gpt,holomotion
 ```
 

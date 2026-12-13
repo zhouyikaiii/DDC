@@ -116,11 +116,9 @@ python tools/check_training_data.py data/data_stratified_900/train
 
 The training preflight verifies exactly 720 filenames and file contents, array
 dimensions, names, frame rate, support-phase fields, and finite numeric values.
-The train720 manifest SHA256 is
-`7002a6ed027d19decad94ae8ee1253e85c42779ef5d15b399b47487b36d3553b`.
-Its hash is computed over filename-sorted lines of
-`<file SHA256><two spaces><filename><LF>`, encoded as UTF-8. Training uses
-train720, checkpoint selection uses val90, and reporting uses test90.
+The train720 checksum is recorded in
+[`baseline_handoff.json`](../training/holosoma_baseline/baseline_handoff.json).
+Training uses train720, checkpoint selection uses val90, and reporting uses test90.
 
 ## 3. Preview and run
 
