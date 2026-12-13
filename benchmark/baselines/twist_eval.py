@@ -43,7 +43,7 @@ _MINE29 = ["left_hip_pitch","left_hip_roll","left_hip_yaw","left_knee","left_ank
            "waist_yaw","waist_roll","waist_pitch",
            "left_shoulder_pitch","left_shoulder_roll","left_shoulder_yaw","left_elbow","left_wrist_roll","left_wrist_pitch","left_wrist_yaw",
            "right_shoulder_pitch","right_shoulder_roll","right_shoulder_yaw","right_elbow","right_wrist_roll","right_wrist_pitch","right_wrist_yaw"]
-SEL23 = [_MINE29.index(n.replace("_joint", "")) for n in TW23_NAMES]  # indices selecting 23 out of my 29
+SEL23 = [_MINE29.index(n.replace("_joint", "")) for n in TW23_NAMES]  # select the TWIST joints from the shared G1 joint order
 
 policy = torch.jit.load(PT, map_location="cpu"); policy.eval()
 

@@ -1,4 +1,4 @@
-"""GMT (General Motion Tracking, zixuan417) faithful harness evaluation: run its own sim2sim logic (its obs/policy/PD/sim), headless.
+"""GMT evaluation using the upstream simulator, observations and PD controller, without a viewer.
 Usage:
   python gmt_eval.py sanity
   python gmt_eval.py run <motion_dir> <tag> <shard> <nsh> <outdir>
@@ -116,7 +116,7 @@ if sys.argv[1] == "sanity":
     sys.exit(0)
 
 def clip_to_pkl(npz_path, pkl_path):
-    """My 29-dof _mj.npz -> GMT 23-dof .pkl (wxyz->xyzw, select 23 joints). Return (T, fps)."""
+    """Convert shared G1 29-DoF NPZ to GMT 23-DoF PKL, including wxyz-to-xyzw conversion. Return (T, fps)."""
     d = dict(np.load(npz_path, allow_pickle=True))
     jp = d["joint_pos"]  # (T,36) root3+quat(wxyz)4+29dof
     fps = float(np.array(d["fps"]).reshape(-1)[0])

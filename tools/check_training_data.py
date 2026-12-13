@@ -22,7 +22,7 @@ def file_sha256(path: Path) -> str:
 
 
 def dataset_manifest(paths: list[Path]) -> tuple[str, list[str]]:
-    """Use actual LF bytes, two spaces, and top-level filenames, as handed off."""
+    """Hash filename-sorted entries using two spaces and LF line endings."""
     records = [f"{file_sha256(path)}  {path.name}\n" for path in sorted(paths, key=lambda p: p.name)]
     return hashlib.sha256("".join(records).encode("utf-8")).hexdigest(), records
 

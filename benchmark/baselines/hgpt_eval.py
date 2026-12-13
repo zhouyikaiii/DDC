@@ -1,12 +1,12 @@
-"""Humanoid-GPT faithful harness evaluation (its own sim/obs/action full pipeline, zero rewiring).
+"""Humanoid-GPT evaluation using the upstream simulator, observations and controller.
 Usage:
   python hgpt_eval.py sanity                         # end-to-end sanity with its bundled walking clip
-  python hgpt_eval.py run <motion_dir> <tag> <shard> <nsh> <K> <outdir>   # batch over my single-foot clips
+  python hgpt_eval.py run <motion_dir> <tag> <shard> <nsh> <K> <outdir>   # evaluate benchmark motion clips
 
 The released Transformer checkpoint is rank-3 ``obs[batch, history, dim]`` while the legacy MLP is
 rank-2 ``obs[batch, dim]``.  This adapter inspects the actual ONNX input and selects the matching
 upstream inference wrapper.  In particular, the official ``pns_wo_priv216_trans.onnx`` has a fixed
-history length of 16; the current upstream CLI default of 4 is incompatible with that graph.
+history length of 16; the upstream CLI default of 4 is incompatible with that graph.
 """
 import os, sys, json, glob, re, time, hashlib, subprocess
 FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,

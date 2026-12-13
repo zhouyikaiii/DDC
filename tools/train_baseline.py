@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan the handed-off polygon_w20 run. Training requires an explicit --execute."""
+"""Preview or launch polygon_w20 training. Pass --execute to start training."""
 from __future__ import annotations
 
 import argparse
@@ -33,7 +33,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--torchrun", help="torchrun executable from the configured training environment")
     result.add_argument("--seed", type=int, choices=(42, 43, 44), default=42)
     result.add_argument("--run-name", help="Defaults to polygon_w20, or polygon_w20_seed43/44")
-    result.add_argument("--project", help="W&B project; defaults to the handoff value")
+    result.add_argument("--project", help="W&B project; defaults to the baseline configuration")
     result.add_argument("--execute", action="store_true", help="After source/data verification, actually start training")
     return result
 
@@ -91,9 +91,9 @@ def make_plan(args: argparse.Namespace, repo_root: Path = ROOT) -> dict:
             *(f"{key}={value}" for key, value in overrides.items()), *command,
         ]),
         "training_started": False,
-        "validation": "Not run by plan mode. --execute verifies frozen source and exact train720 before launch.",
-        "environment_status": "Isaac/CUDA/runtime installation and GPU availability have not been validated by this plan.",
-        "license_note": "The training launcher sets OMNI_KIT_ACCEPT_EULA=1 when executed. Users must handle the applicable NVIDIA installation/license requirements; dry-run does not set it.",
+        "validation": "Source and train720 hashes are checked before execution.",
+        "environment_status": "Dry-run does not check simulator installation or GPU availability.",
+        "license_note": "Executing the launcher sets OMNI_KIT_ACCEPT_EULA=1; see docs/training.md for NVIDIA license requirements.",
     }
 
 

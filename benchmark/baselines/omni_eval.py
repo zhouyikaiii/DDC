@@ -1,11 +1,11 @@
-"""OmniXtreme faithful evaluation: directly run its deploy_mujoco.DeployNode.main_loop (its own obs/base+residual+fk/PD/sim),
-only stub out viewer/visual, wrap mj_step to record qpos. Feed benchmark clips (converted to its npz format).
+"""OmniXtreme evaluation using the upstream deployment loop and controller.
+Disable the viewer and sample rollout state at control boundaries. Convert benchmark clips to the upstream NPZ format.
 Usage: python omni_eval.py sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>
 """
 import os, sys, glob, re, json, time, pickle, hashlib, subprocess
 import numpy as np
 os.environ.setdefault("MUJOCO_GL", "egl")
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")   # run CPU-only: its deploy auto-selects CUDA and would mix GPU tensors with the shared CPU kernel (errors on all 90); export CUDA_VISIBLE_DEVICES yourself to override. Must precede any torch/deploy import.
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")   # Set before torch/deploy imports to keep upstream tensors compatible with the CPU metric logger.
 os.environ.setdefault("OMNI_CLEAN", "1")            # clean condition by default: zero the upstream obs noise (noise_scales) + action delay (paper "clean, no observation noise"). Set OMNI_CLEAN=0 to run the upstream noisy config.
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))  # DDC release repo root
 REPO = os.environ["OMNI_REPO"]; sys.path.insert(0, REPO); os.chdir(REPO)
@@ -21,10 +21,10 @@ except RuntimeError:
     pass
 
 def _seed_all(s=_SEED):
-    """Fix Python/NumPy/PyTorch RNG so the upstream policy's initial_noise (torch.randn, deploy_mujoco.py)
-    and any residual sampling are reproducible. OmniXtreme is a flow policy that REQUIRES an initial-noise
-    input, so 'deterministic' means a FIXED (seeded) noise sample, not a zeroed one; we reseed identically
-    per clip so each clip's result is independent of run order."""
+    """Seed Python, NumPy and PyTorch, including the flow policy's initial_noise.
+    Keep the sampled initial noise; a fixed seed does not replace it with zeros.
+    Reseeding before each motion makes its result independent of motion order.
+    """
     random.seed(s); np.random.seed(s); torch.manual_seed(s); torch.cuda.manual_seed_all(s)
 
 def _sha256(path):
@@ -98,9 +98,8 @@ def _rec_step(m, d, *a, **k):
         if _REC["substep"] % _REC["decimation"] == 0:
             node = _REC["node"]
             action = np.asarray(node.prev_action.detach().cpu()).reshape(-1)
-            # FN centrally saves/restores the complete mjSTATE_INTEGRATION around its metric-only
-            # mj_forward.  A full 248-control-frame A/B on left_105 is bitwise identical to the untouched
-            # upstream step path (qpos max_abs=0), including flow-policy history and seeded noise.
+            # Preserve mjSTATE_INTEGRATION around metric-only mj_forward calls so metric
+            # collection does not change the subsequent physics step.
             _REC["prev_com"] = FN.log_step(
                 _REC["flog"], m, d, _REC["lf"], _REC["rf"],
                 len(_REC["qpos"]), action, 50.0, _REC["prev_com"]

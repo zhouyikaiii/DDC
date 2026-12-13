@@ -27,9 +27,9 @@ from source commit `3c7c182f71780498528d4826d5fccf2580fdb1d5`.
 | Training IMU OU | Disabled |
 | Logging | W&B; video disabled |
 
-The public launcher supplies these settings explicitly. The low-level source
-launcher retains historical defaults for other experiments and is not the
-public entry point. Saved per-rank configurations report 4096 environments;
+The launcher supplies these settings explicitly. Use `tools/train_baseline.py`;
+the low-level source launcher has different defaults. Saved per-rank
+configurations report 4096 environments;
 W&B records the global 8192 before rank allocation. Training is not guaranteed
 to be bitwise deterministic. The noisy MuJoCo test enables IMU noise separately
 from the training randomization settings.
@@ -38,8 +38,8 @@ from the training randomization settings.
 
 Use Linux x86_64, a suitable NVIDIA driver, and a C/C++ build toolchain. The
 IsaacSim pip distribution requires glibc 2.35 or newer. The training and CPU
-MuJoCo evaluation environments are separate. The main simulator versions follow
-the recorded training setup; these files are not a dump of the current server.
+MuJoCo evaluation environments are separate. Package versions are pinned in
+`envs/train_constraints.txt` and `envs/train_environment.yml`.
 See the [official IsaacLab installation guide](https://isaac-sim.github.io/IsaacLab/v2.3.0/source/setup/installation/pip_installation.html)
 for driver/platform and NVIDIA license requirements.
 
@@ -95,18 +95,15 @@ and real-robot SDK extras are not needed. The pinned
 [IsaacLab package metadata](https://github.com/isaac-sim/IsaacLab/blob/3c6e67bb5c7ada942a6d1884ab69338f57596f77/source/isaaclab/setup.py)
 and this project's `src/holosoma/pyproject.toml` remain available for inspection.
 
-### One explicit dependency-metadata exception
+### Known dependency conflict
 
 IsaacSim 5.1 declares `typing_extensions==4.12.2`, while the recorded
 `tyro==1.0.14` used by this source requires `typing-extensions>=4.13.0`.
 The installation above preserves tyro and uses `typing-extensions==4.15.0`.
 Installing the training packages after IsaacSim therefore produces a warning
-about that exact IsaacSim requirement. The stored training environment and
-configuration-CLI checks provide evidence for this combination; a clean GPU
-training run has not been performed as part of this release.
+about that requirement. This combination follows the recorded training environment.
 
-Do not treat arbitrary dependency errors as acceptable. Inspect the raw report
-and run the focused metadata check:
+Inspect the dependency report and check the installed versions:
 
 ```bash
 python -m pip check
@@ -118,9 +115,8 @@ python training/holosoma_baseline/src/holosoma/holosoma/train_agent.py --help
 `pip check` is expected to report the single typing-extensions mismatch above.
 The focused check accepts only that exact exception, verifies the expected
 versions and that `holosoma` resolves to this checkout, and fails on other
-conflicts. It does not initialize IsaacSim or establish GPU/runtime compatibility.
-Package sources and operating-system dependencies may change; preserve the
-resolved `pip freeze`, GPU driver information, and IsaacLab checkout with each run.
+conflicts. Save the resolved `pip freeze`, GPU driver information, and IsaacLab
+checkout with each run.
 
 ## 2. Download and verify the data
 
@@ -153,7 +149,7 @@ python tools/train_baseline.py --gpus 0,1 \
   --data "$PWD/data/data_stratified_900/train"
 ```
 
-To start the full run deliberately, use the same command with `--execute`:
+To start training, add `--execute`:
 
 ```bash
 python tools/train_baseline.py --gpus 0,1 \
@@ -180,13 +176,13 @@ and use the validation checkpoint-selection workflow in the
 [evaluation guide](evaluation.md). Evaluate the selected checkpoint under both
 clean and noisy conditions. Do not use test results to select a checkpoint.
 
-The historical selected step was 262000, while a new baseline trains to 400000.
+The released reference checkpoint is from step 262000; training runs to 400000.
 A newly trained policy is not expected to reproduce the released weights bit
 for bit. The public reference checkpoint contains actor and normalizer state;
 its file hash differs from the original full training checkpoint, which also
 contains optimizer and critic state.
 
-## Source and verification scope
+## Source and validation
 
 The [source manifest](../training/baseline_source_manifest.json) records the
 original commit/tree and source/release hashes. Training Python, numerical
@@ -195,7 +191,6 @@ changes only remove machine-specific launcher paths and consolidate descriptive
 documentation; the original and released identities are distinguished explicitly.
 Third-party notices remain in `training/holosoma_baseline/`.
 
-Source integrity, the exact train720 input, command construction, and the
-configuration CLI are checked without training. The release does not claim a
-fresh simulator installation, GPU training smoke test, convergence test, or
-new multi-GPU training result.
+Validation covers source integrity, the train720 input, launch configuration,
+and CPU evaluation. GPU training has not been validated in a freshly installed
+environment.

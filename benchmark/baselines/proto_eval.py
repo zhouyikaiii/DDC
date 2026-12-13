@@ -105,9 +105,8 @@ def rollout(motion_id, seed, dof_vel_noise=PROTO_DOF_VEL_NOISE, dof_vel_delay=PR
     return ol
 
 if _SANITY:
-    # Wiring check: with observation noise off, a correctly wired policy tracks the opening
-    # (double-support) phase of a clip without an immediate fall. A generalist is still not
-    # expected to hold the single-leg phase itself -- that is the benchmark, not this check.
+    # Check the opening double-support phase separately from the single-leg outcome.
+    # The clean rollout should complete this initial phase without an immediate fall.
     _mots = sorted(re.sub(r"^sample_|_mj\.npz$", "", os.path.basename(p)) for p in glob.glob(motion_dir + "/sample_*_mj.npz"))
     _mids = _mots[::max(1, len(_mots) // 4)][:4]
     print("=== ProtoMotions sanity (wiring: no immediate fall on the opening phase) ===")

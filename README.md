@@ -86,8 +86,8 @@ headroom for other applications.
 
 First follow the isolated simulator installation in [docs/training.md](docs/training.md).
 The repository includes the full training package and static robot resources.
-The installation guide records the simulator versions and the known dependency
-metadata exception; passing CPU checks is not a claim of a new GPU training run.
+The installation guide lists simulator versions, dependency constraints and
+environment checks.
 
 ```bash
 python tools/verify_training_source.py
@@ -95,7 +95,7 @@ python tools/check_training_data.py data/data_stratified_900/train
 
 # Print the full command and configuration; this does not start training.
 python tools/train_baseline.py --gpus 0,1 --data "$PWD/data/data_stratified_900/train"
-# Add --execute to deliberately start training in the configured training environment.
+# Add --execute to start training in the configured training environment.
 ```
 
 Switch back to the CPU evaluation environment for checkpoint selection:

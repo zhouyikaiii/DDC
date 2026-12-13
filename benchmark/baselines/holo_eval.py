@@ -1,4 +1,4 @@
-"""HoloMotion (model_14000.onnx, 604 obs + KV-cache + MoE) evaluation: use its own warp obs kernel (zero re-implementation) + threaded KV.
+"""HoloMotion (model_14000.onnx, 604 obs + KV-cache + MoE) evaluation using the upstream Warp observation kernel and KV cache.
 Requires Warp, PyTorch, ONNX Runtime, and MuJoCo. Legacy interface: sanity | run <motion_dir> <tag> <shard> <nsh> <outdir>"""
 import os, sys, json, glob, re, time
 FROZEN_PROTOCOL_METADATA = {"condition": "clean", "K": 1, "obs_noise": False,
@@ -40,9 +40,9 @@ R = ["left_hip_pitch_joint","left_hip_roll_joint","left_hip_yaw_joint","left_kne
      "waist_yaw_joint","waist_roll_joint","waist_pitch_joint",
      "left_shoulder_pitch_joint","left_shoulder_roll_joint","left_shoulder_yaw_joint","left_elbow_joint","left_wrist_roll_joint","left_wrist_pitch_joint","left_wrist_yaw_joint",
      "right_shoulder_pitch_joint","right_shoulder_roll_joint","right_shoulder_yaw_joint","right_elbow_joint","right_wrist_roll_joint","right_wrist_pitch_joint","right_wrist_yaw_joint"]
-IDX = np.array([R.index(n) for n in O])         # ONNX index -> my index (= reference_dof_indices)
-KP_R = np.empty(29); KP_R[IDX] = KP_O; KD_R = np.empty(29); KD_R[IDX] = KD_O  # PD gains in my order
-DEFAULT_R = np.empty(29); DEFAULT_R[IDX] = DEFAULT_O  # default pose in my order
+IDX = np.array([R.index(n) for n in O])         # ONNX index -> shared G1 joint index (= reference_dof_indices)
+KP_R = np.empty(29); KP_R[IDX] = KP_O; KD_R = np.empty(29); KD_R[IDX] = KD_O  # PD gains in shared G1 joint order
+DEFAULT_R = np.empty(29); DEFAULT_R[IDX] = DEFAULT_O  # default pose in shared G1 joint order
 NFUT = 10; OBSDIM = motion_actor_observation_dim(NFUT)  # 604
 sess = ort.InferenceSession(HM, providers=["CPUExecutionProvider"])
 DEV = wp.get_device("cpu")
@@ -93,7 +93,7 @@ def rollout(mid):
         act_o = out[0].reshape(-1)[:29]; pkv = out[1]
         last_o = act_o.copy()
         qt_o = act_o.astype(np.float64) * ASCALE + DEFAULT_O
-        q_target = np.empty(29); q_target[IDX] = qt_o  # ONNX -> my order
+        q_target = np.empty(29); q_target[IDX] = qt_o  # ONNX -> shared G1 joint order
         sim.pd_step(q_target, KP_R, KD_R)
         lz = sim.foot_state(sim.lfoot)[2]; rz = sim.foot_state(sim.rfoot)[2]
         hs.append(np.concatenate([sim.data.qpos[:7], [lz, rz]]))

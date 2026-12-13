@@ -1,7 +1,6 @@
 # Baseline compatibility constraints. Use after installing IsaacSim, as documented.
-# Main versions follow the recorded training environment. Exact simulator metadata
-# pins below prevent unrelated upgrades; typing-extensions has one explicit
-# exception described in docs/training.md and train_environment_check.py.
+# Versions follow the recorded training environment.
+# See docs/training.md for IsaacSim's typing-extensions dependency conflict.
 torch==2.7.0
 torchvision==0.22.0
 torchaudio==2.7.0

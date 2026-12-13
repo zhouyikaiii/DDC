@@ -146,9 +146,6 @@ as a full benchmark.
 
 ## Validation scope
 
-The public orchestration is tested for strict identity/trace resume checks, finite
-complete metrics, original class labels, contact-protocol identity, candidate-grid
-completeness and deterministic selection tie-breaking. CPU rollout validation and
-source fingerprints are recorded separately from any training claim. No new Isaac
-training is implied by a passing evaluation check, and no expected paper count is
-used as a selection or classification target.
+Tests cover result and trace validation on resume, finite complete metrics, split
+membership, contact-protocol identity, candidate-grid completeness, and
+deterministic checkpoint tie-breaking.

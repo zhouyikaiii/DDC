@@ -6,7 +6,7 @@ library (metrics.py) consumes. No dependency on the training/deploy runtime (obs
 match `managers/observation/terms/wbt.py`; motion parts read from the ONNX's own reference outputs,
 which are a pure time_step lookup independent of the obs input).
 
-Only imports numpy / mujoco / onnxruntime. Does not modify anything outside evaluation/.
+Dependencies: NumPy, MuJoCo and ONNX Runtime.
 """
 from __future__ import annotations
 
@@ -362,8 +362,8 @@ class G1Sim:
         w.r.t. the 29 joint velocities. (3, 29). Used to propagate the dof_vel OBS noise+delay into the
         com_rel velocity exactly like the deploy (`vel += (J_c − J_s) @ qdot`, wbt_utils.py): the harness's
         true CoM/foot velocity uses the CLEAN qdot, so without this the com_rel obs would be noise-free
-        while the deploy's is not. MuJoCo FK == the deploy's Pinocchio FK for this robot (validated 0.00 cm)
-        -> this Jacobian matches the deploy's."""
+        while the deployment observation includes that noise. The Jacobian uses the deployment robot's
+        kinematic chain."""
         m, d = self.model, self.data
         jp = np.zeros((3, m.nv))
         jc = np.zeros((3, m.nv))
@@ -521,7 +521,7 @@ def load_motion_npz(motion_id: str):
         "base_pos0": base_pos0,
         "base_quat0": base_quat0,
         "joint_pos0": joint_pos0,
-        "ref_support_state": d["reference_support_state"].astype(int),  # per-frame: 0=double,1=left,2=right (convention TBD)
+        "ref_support_state": d["reference_support_state"].astype(int),  # Recorded per-frame reference support state.
         "body_names": body_names,
         "pelvis_i": pelvis_i,
     }
@@ -576,7 +576,7 @@ def run_rollout(onnx_path: str, motion_id: str, max_frames: int | None = None, s
         `v + cross(delta, v)`, PLUS the per-term uniform white noise (ang_vel +-0.2, gravity +-0.03) the
         actor was always trained with. delta starts at 0 and steps once per control tick.
       * `full_real`: imu_noise PLUS 1-control-step actuator latency (q_target delayed one 50 Hz step; NOTE
-        action-delay DR was OFF in the 20260718 training -> this is an OOD stress test) PLUS joint-position
+        action-delay randomization is disabled in the baseline; this is a stress test) PLUS joint-position
         encoder noise (dof_pos +-0.01 per step + a per-rollout fixed bias +-0.01).
     The IMU noise draws from a dedicated `rng_imu` and the dof_pos/actuator noise from `rng_real`, both
     seeded off `seed`, so: switches OFF -> those streams are never touched (identical); imu_noise and
@@ -586,7 +586,7 @@ def run_rollout(onnx_path: str, motion_id: str, max_frames: int | None = None, s
     sim = G1Sim(policy.dof_names)
     ref = load_motion_npz(motion_id)
     # DECOUPLED mode (use_npz_ref): take the motion-reference obs terms from the npz instead of the ONNX's
-    # own baked reference branch, so ONE policy ONNX scores against ANY motion (500-motion sweep). The policy
+    # own baked reference branch, so one policy ONNX can evaluate any reference motion. The policy
     # ONNX is still used for the ACTIONS (its actor is motion-independent). Off = original baked-ONNX path.
     motion_ref = NpzMotionReference(ref["npz"]) if use_npz_ref else policy
     T = ref["T"] if max_frames is None else min(ref["T"], max_frames)
@@ -631,8 +631,7 @@ def run_rollout(onnx_path: str, motion_id: str, max_frames: int | None = None, s
         # dof_vel observation: `dof_vel_delay` PHYSICS-step delay THEN fresh uniform noise (deploy bridge
         # order + rate). `_vel_hist_sub` is filled by pd_step at the physics-step rate; its newest entry is
         # the current velocity, so a delay of `dof_vel_delay` physics steps reads `[-1 - dof_vel_delay]`
-        # (deploy DOF_VEL_DELAY_STEPS=1 = 0.5 ms @ 2000 Hz, NOT the 20 ms control step -- the earlier control-step
-        # delay over-lagged com_rel 4x and made the policy fall where the real deploy only hops occasionally).
+        # DOF_VEL_DELAY_STEPS=1 is one 0.5 ms physics step at 2000 Hz; the control period is 20 ms.
         clean_dv = sim.dof_vel()
         sub = sim._vel_hist_sub
         delayed = sub[-1 - dof_vel_delay] if dof_vel_delay > 0 and len(sub) > dof_vel_delay else clean_dv

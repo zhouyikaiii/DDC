@@ -11,4 +11,3 @@ dependencies:
   - libiconv
   - libglu
 # Finish the simulator and package installation in docs/training.md.
-# This creates an isolated environment; it is not a full binary/server snapshot.

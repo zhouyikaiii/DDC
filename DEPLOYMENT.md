@@ -19,8 +19,7 @@ The script loads actor and observation-normalizer state from the checkpoint;
 it does not need IsaacSim or the training runtime. It tests the exported graph
 against the NumPy policy on 64 fixed random observations, rejects nonfinite
 values, and requires maximum absolute action error below `1e-4`. A failed check
-exits with an error and does not replace the requested output file. This is a
-numerical tolerance check, not a claim of bitwise equality across runtimes.
+exits with an error and does not replace the requested output file.
 
 This ONNX contains only the actor and normalization (`observations -> actions`).
 It does not contain motion reference data, robot-control metadata, DDS transport,
@@ -36,7 +35,7 @@ The generic actor ONNX above is not a replacement for that deployment artifact.
 The original two-process workflow used a MuJoCo simulator and policy controller
 for sim2sim; in sim2real the robot supplied state to the controller. Those runtime
 sources, SDK versions, per-motion exporter, and hardware configuration are not
-vendored or verified by this release. The upstream
+included here. The upstream
 [Holosoma project](https://github.com/amazon-far/holosoma) provides framework
 context, but its current interface must not be assumed to match the historical
 deployment branch.

@@ -1,4 +1,4 @@
-DDC polygon_w20 baseline training integration
+DDC polygon_w20 training source
 
 The vendored training package is sourced from:
 https://gitee.com/zhouyikaizyk/holosoma_train
@@ -6,15 +6,14 @@ Commit: 3c7c182f71780498528d4826d5fccf2580fdb1d5
 
 This source is a modified Holosoma training implementation. Training Python,
 numerical configurations, license texts, third-party notices and robot assets
-retain their original bytes. Public packaging removes machine-specific
-launcher defaults and consolidates descriptive documentation. Source and
-release hashes, transformations and exclusions are recorded separately in
-training/baseline_source_manifest.json.
+retain their original bytes. The package removes machine-specific launcher
+paths and consolidates documentation. Source and release hashes, modifications
+and excluded files are recorded in training/baseline_source_manifest.json.
 
-The integration adds source/data verification, an explicit handoff-driven
-launcher and documentation outside the vendored tree. No earlier overlay is
-applied over this pinned baseline.
+The tools/ directory provides source verification, data validation and a
+launcher for the baseline configuration. See docs/training.md for installation
+and training commands.
 
 The training dataset is distributed separately under data/LICENSE and
-data/NOTICE. No source-repository example motion datasets or newly trained
-weights are added by this integration.
+data/NOTICE. Example motion datasets from the source repository are excluded
+from the training package.

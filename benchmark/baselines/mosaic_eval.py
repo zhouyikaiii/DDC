@@ -40,7 +40,7 @@ INAME = sess.get_inputs()[0].name
 gmd = {p.key: p.value for p in onnx.load(MOSAIC, load_external_data=False).metadata_props}
 _mj = gmd["joint_names"].split(",")
 _minen = [n.replace("_joint", "") for n in dof_names]
-IDX = np.array([_minen.index(n.replace("_joint", "")) for n in _mj])  # mosaic index -> my index
+IDX = np.array([_minen.index(n.replace("_joint", "")) for n in _mj])  # MOSAIC index -> shared G1 joint index
 M_ASCALE = np.array([float(x) for x in gmd["action_scale"].split(",")], dtype=np.float64)  # MOSAIC order
 M_DEFAULT = np.array([float(x) for x in gmd["default_joint_pos"].split(",")], dtype=np.float64)  # MOSAIC order
 
@@ -86,7 +86,7 @@ def rollout(mid, flip, dof_vel_noise=0.0, flog=None):
         action = np.asarray(sess.run(None, {INAME: obs.reshape(1, -1)})[0]).reshape(-1)[:29].astype(np.float64)  # MOSAIC order
         last_act = action.copy()  # store in MOSAIC order (next-step actions term)
         qt_mosaic = action * M_ASCALE + M_DEFAULT       # target in MOSAIC order
-        q_target = np.empty(29); q_target[IDX] = qt_mosaic  # map back to my order
+        q_target = np.empty(29); q_target[IDX] = qt_mosaic  # map to shared G1 joint order
         if flog is not None:
             import math
             qw = sim.base_quat_xyzw(); tl = float(np.arccos(np.clip(1 - 2 * (qw[0] ** 2 + qw[1] ** 2), -1, 1)))
