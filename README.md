@@ -1,29 +1,25 @@
 <a href="https://www.pku.edu.cn/"><img src="assets/pku_logo.png" alt="Peking University" width="90" align="right"/></a>
 
-# A Change of Frame Makes Balance Observable: Distillation-Free Humanoid Single-Leg Stance
+# A Change of Frame Makes the Capture Point Proprioceptive: Distillation-Free Humanoid Single-Leg Balance
 
-**DDC (Deployable Dynamic-CoM)** — a unified policy and a method-agnostic sim2sim benchmark for humanoid single-leg balance.
+**DDC (Deployable Dynamic-CoM)** is a humanoid single-leg balance policy. We release the policy, training code, motion dataset, and a method-agnostic MuJoCo benchmark.
 
 **Yikai Zhou, Xingyun Wang, Jieming Cui, Bozhou Chen, Yikai Fan, Yixin Zhu\*, Wenxin Li\***<br>
 [Peking University](https://www.pku.edu.cn/) &nbsp;·&nbsp; <sup>\*</sup>Corresponding authors (`yixin.zhu@pku.edu.cn`, `lwx@pku.edu.cn`)
 
-📄 Paper: [arXiv:2608.00500](https://arxiv.org/abs/2608.00500) &nbsp;·&nbsp; 🌐 Project page: [estoil.github.io/DDC](https://estoil.github.io/DDC/) &nbsp;·&nbsp; 📺 Video: [YouTube](https://www.youtube.com/watch?v=ue3DhT5B3mU)
+📄 Paper: [arXiv:2608.00500](https://arxiv.org/html/2608.00500) &nbsp;·&nbsp; 🌐 Project page: [estoil.github.io/DDC](https://estoil.github.io/DDC/) &nbsp;·&nbsp; 📺 Video: [YouTube](https://www.youtube.com/watch?v=ue3DhT5B3mU)
 
-![DDC holds clean single-leg balance across 90 stratified poses and transfers to a real Unitree G1](assets/fig_teaser.png)
+![DDC across the single-leg balance pose grid and on a real Unitree G1](assets/fig_teaser.png)
 
 [![DDC on a real Unitree G1 — single-leg balance across distinct poses (click to watch)](assets/video_thumb.jpg)](https://www.youtube.com/watch?v=ue3DhT5B3mU)
 
 ▶️ Watch the full video on [YouTube](https://www.youtube.com/watch?v=ue3DhT5B3mU).
 
-Unified humanoid policies track dances, runs, and backflips, yet stumble on a simple demand: staying
-balanced on one leg. DDC is the first single-leg-balance policy to deploy **directly on a real Unitree
-G1 without teacher–student distillation**. Its key idea is a *deployable* dynamic-CoM observation: the
-capture point (xCoM) — the center of mass extrapolated by its velocity — expressed **relative to the
-support foot**, so the base linear velocity (which no on-board humanoid sensor can measure) cancels
-exactly and the balance signal becomes reconstructible from encoders + IMU alone. It is paired with a
-reward library translated term-by-term from human postural-control science (margin of stability,
-time-to-boundary, ankle→knee→hip hierarchy, jerk), and trained by asymmetric FastSAC with a privileged
-critic.
+The capture point (xCoM) depends on both the position and velocity of the center of mass.
+Expressing it **relative to the support foot** cancels the robot’s base linear velocity.
+DDC can therefore reconstruct this balance signal from joint encoders and an IMU alone.
+We feed the support-relative dynamic-CoM observation directly to the actor and train it
+with asymmetric FastSAC and rewards inspired by human postural control.
 
 ![DDC method overview: an asymmetric actor–critic where the deployable actor sees a support-relative dynamic-CoM state and a human-science reward library shapes balance](assets/fig1_overview.png)
 
@@ -222,7 +218,7 @@ Paper: **[arXiv:2608.00500](https://arxiv.org/abs/2608.00500)**
 
 ```bibtex
 @article{zhou2026ddc,
-  title   = {A Change of Frame Makes Balance Observable: Distillation-Free Humanoid Single-Leg Stance},
+  title   = {A Change of Frame Makes the Capture Point Proprioceptive: Distillation-Free Humanoid Single-Leg Balance},
   author  = {Zhou, Yikai and Wang, Xingyun and Cui, Jieming and Chen, Bozhou and Fan, Yikai and Zhu, Yixin and Li, Wenxin},
   journal = {arXiv preprint arXiv:2608.00500},
   year    = {2026}
