@@ -1,6 +1,6 @@
 <a href="https://www.pku.edu.cn/"><img src="assets/pku_logo.png" alt="Peking University" width="90" align="right"/></a>
 
-# A Change of Frame Makes the Capture Point Proprioceptive: Distillation-Free Humanoid Single-Leg Balance
+# Proprioceptive Capture Points for Humanoid Single-Leg Balance
 
 **DDC (Deployable Dynamic-CoM)** is a humanoid single-leg balance policy. We release the policy, training code, motion dataset, and a method-agnostic MuJoCo benchmark.
 
@@ -16,8 +16,9 @@
 ▶️ Watch the full video on [YouTube](https://www.youtube.com/watch?v=ue3DhT5B3mU).
 
 The capture point (xCoM) depends on both the position and velocity of the center of mass.
-Expressing it **relative to the support foot** cancels the robot’s base linear velocity.
-DDC can therefore reconstruct this balance signal from joint encoders and an IMU alone.
+Expressing the center-of-mass velocity **relative to the support foot** cancels the robot’s base linear velocity.
+When the support foot is stationary, DDC can reconstruct the capture point
+using joint encoders, an IMU, and the robot’s kinematic model.
 We feed the support-relative dynamic-CoM observation directly to the actor and train it
 with asymmetric FastSAC and rewards inspired by human postural control.
 
@@ -171,8 +172,8 @@ python tools/aggregate_results.py \
 
 The report contains:
 
-- `table2.csv` / `.md`: outcome counts, rates and balance metrics.
-- `table_a4.csv` / `.md`: continuous metrics.
+- `table2.csv` / `.md` — outcome counts, rates and balance metrics for Table 3.
+- `table_a4.csv` / `.md` — continuous metrics used in Tables 3 and A3.
 - `per_class.csv` / `.md` and `per_seed.csv` / `.md`.
 - `figure3.json`: the 3×3 baseline failure-count and percentage matrices.
 - `pooled_both.json`: exact numerator, denominator and pooled percentage.
@@ -218,7 +219,7 @@ Paper: **[arXiv:2608.00500](https://arxiv.org/abs/2608.00500)**
 
 ```bibtex
 @article{zhou2026ddc,
-  title   = {A Change of Frame Makes the Capture Point Proprioceptive: Distillation-Free Humanoid Single-Leg Balance},
+  title   = {Proprioceptive Capture Points for Humanoid Single-Leg Balance},
   author  = {Zhou, Yikai and Wang, Xingyun and Cui, Jieming and Chen, Bozhou and Fan, Yikai and Zhu, Yixin and Li, Wenxin},
   journal = {arXiv preprint arXiv:2608.00500},
   year    = {2026}
